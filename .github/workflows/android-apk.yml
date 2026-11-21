@@ -17,7 +17,7 @@ jobs:
         run: |
           test -s mapas_sismicos_android_ci_v36.zip
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
-          find proyecto -name buildozer.spec -print
+          find mapas_sismicos_android_ci_v36 -name buildozer.spec -print
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
       - uses: actions/setup-python@v5
         with:
