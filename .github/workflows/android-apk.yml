@@ -20,6 +20,25 @@ jobs:
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           find mapas_sismicos_android_ci_v36 -name buildozer.spec -print
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
+      - name: Diagnosticar uso de jarray en el código Android
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("mapas_sismicos_android_ci_v36")
+          found = 0
+          for path in sorted(root.rglob("*.py")):
+              if ".buildozer" in path.parts:
+                  continue
+              lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+              for n, line in enumerate(lines):
+                  if "jarray" in line:
+                      found += 1
+                      print(f"--- {path}:{n+1} ---")
+                      for i in range(max(0, n-8), min(len(lines), n+9)):
+                          print(f"{i+1}: {lines[i]}")
+          print(f"Referencias a jarray encontradas: {found}")
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
