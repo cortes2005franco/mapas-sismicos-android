@@ -57,13 +57,13 @@ jobs:
           original = original.replace(expected, expected + ",charset-normalizer==2.1.1")
           # Mantener android.minapi y android.ndk_api alineados para empaquetar.
           import re
-          min_match = re.search(r"(?m)^\\s*android\\.minapi\\s*=\\s*(\\d+)\\s*$", original)
-          ndk_match = re.search(r"(?m)^\\s*android\\.ndk_api\\s*=\\s*(\\d+)\\s*$", original)
+          min_match = re.search(r"(?m)^\s*android\.minapi\s*=\s*(\d+)\s*$", original)
+          ndk_match = re.search(r"(?m)^\s*android\.ndk_api\s*=\s*(\d+)\s*$", original)
           assert min_match and ndk_match, "Faltan opciones de API en buildozer.spec"
           assert min_match.group(1) == "29" and ndk_match.group(1) == "24", (
               f"API inesperada: min={min_match.group(1)}, ndk={ndk_match.group(1)}"
           )
-          original = re.sub(r"(?m)^(\\s*android\\.ndk_api\\s*=\\s*)24(\\s*)$", r"\\g<1>29\\g<2>", original, count=1)
+          original = re.sub(r"(?m)^(\s*android\.ndk_api\s*=\s*)24(\s*)$", r"\g<1>29\g<2>", original, count=1)
           print("NDK API ajustada de 24 a 29 para coincidir con Android mínimo 29.")
 
           original += "\np4a.source_dir = /home/user/hostcwd/p4a-develop\n"
