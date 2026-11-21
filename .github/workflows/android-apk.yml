@@ -59,7 +59,7 @@ jobs:
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/home/user/hostcwd" \
             --volume "$HOME/.buildozer:/home/user/.buildozer" \
-            --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin:ro" \
+            --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin" \
             --workdir /home/user/hostcwd/mapas_sismicos_android_ci_v36 \
             ghcr.io/kivy/buildozer:latest android debug
       - name: Localizar APK
