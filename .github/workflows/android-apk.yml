@@ -20,6 +20,25 @@ jobs:
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           find mapas_sismicos_android_ci_v36 -name buildozer.spec -print
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
+      - name: Corregir envío de bytes a MediaStore (PyJNIus)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          target = Path("mapas_sismicos_android_ci_v36/main.py")
+          code = target.read_text(encoding="utf-8")
+          bad_import = "from jnius import autoclass, jarray"
+          good_import = "from jnius import autoclass"
+          bad_write = "stream.write(jarray('b')([x if x<128 else x-256 for x in chunk]))"
+          good_write = "stream.write(bytearray(chunk), 0, len(chunk), pass_by_reference=False)"
+          assert code.count(bad_import) == 1, "No se encontró exactamente una importación jarray"
+          assert code.count(bad_write) == 1, "No se encontró exactamente una escritura jarray"
+          code = code.replace(bad_import, good_import).replace(bad_write, good_write)
+          target.write_text(code, encoding="utf-8")
+          print("MediaStore: sustitución PyJNIus comprobada (bytearray -> byte[]).")
+          PY
+          python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
       - name: Diagnosticar uso de jarray en el código Android
         shell: bash
         run: |
@@ -57,6 +76,25 @@ jobs:
         run: |
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
+      - name: Corregir envío de bytes a MediaStore (PyJNIus)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          target = Path("mapas_sismicos_android_ci_v36/main.py")
+          code = target.read_text(encoding="utf-8")
+          bad_import = "from jnius import autoclass, jarray"
+          good_import = "from jnius import autoclass"
+          bad_write = "stream.write(jarray('b')([x if x<128 else x-256 for x in chunk]))"
+          good_write = "stream.write(bytearray(chunk), 0, len(chunk), pass_by_reference=False)"
+          assert code.count(bad_import) == 1, "No se encontró exactamente una importación jarray"
+          assert code.count(bad_write) == 1, "No se encontró exactamente una escritura jarray"
+          code = code.replace(bad_import, good_import).replace(bad_write, good_write)
+          target.write_text(code, encoding="utf-8")
+          print("MediaStore: sustitución PyJNIus comprobada (bytearray -> byte[]).")
+          PY
+          python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
       - name: Preparar python-for-android corregido y verificar solucion
         shell: bash
         run: |
