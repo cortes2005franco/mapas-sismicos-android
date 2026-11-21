@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - mapas_sismicos_android_ci_v36.zip
+      - .github/workflows/android-apk.yml
 permissions:
   contents: read
 jobs:
@@ -37,12 +38,17 @@ jobs:
         run: |
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
-      - name: Compilar APK ARM64 y x86_64 con Buildozer
-        uses: ArtemSBulgakov/buildozer-action@v1
-        with:
-          workdir: mapas_sismicos_android_ci_v36
-          command: buildozer android debug
-          buildozer_version: stable
+      - name: Compilar APK ARM64 y x86_64 con Buildozer oficial
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.buildozer"
+          docker pull ghcr.io/kivy/buildozer:latest
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/home/user/hostcwd" \
+            --volume "$HOME/.buildozer:/home/user/.buildozer" \
+            --workdir /home/user/hostcwd/mapas_sismicos_android_ci_v36 \
+            ghcr.io/kivy/buildozer:latest android debug
       - name: Localizar APK
         run: test -n "$(find mapas_sismicos_android_ci_v36/bin -name '*.apk' -type f -print -quit)"
       - name: APK sin verificar
