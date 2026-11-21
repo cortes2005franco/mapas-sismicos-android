@@ -39,6 +39,30 @@ jobs:
           print("MediaStore: sustitución PyJNIus comprobada (bytearray -> byte[]).")
           PY
           python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
+      - name: Corregir ContentValues IS_PENDING para PyJNIus
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("mapas_sismicos_android_ci_v36/main.py")
+          source = path.read_text(encoding="utf-8")
+          # En API 34 la constante puede llegar como None; usar la clave estable de MediaStore.
+          # PyJNIus no convierte int de Python automáticamente a java.lang.Integer
+          # para la sobrecarga ContentValues.put(String, Integer).
+          pattern = r'(?m)^(\s*)([A-Za-z_]\w*)\.put\(\s*([^\n,]*\bIS_PENDING)\s*,\s*([01])\s*\)'
+          matches = list(re.finditer(pattern, source))
+          assert len(matches) in (1, 2), f"Se esperaban 1-2 llamadas IS_PENDING; halladas {len(matches)}"
+          def replace(match):
+              indent, receiver, key, value = match.groups()
+              return f'{indent}{receiver}.put("is_pending", autoclass("java.lang.Integer").valueOf({value}))'
+          changed = re.sub(pattern, replace, source)
+          assert changed != source
+          path.write_text(changed, encoding="utf-8")
+          print("Llamadas ContentValues.put IS_PENDING corregidas:", len(matches))
+          PY
+          python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
       - name: Diagnosticar uso de jarray en el código Android
         shell: bash
         run: |
