@@ -73,7 +73,7 @@ jobs:
           exec /usr/bin/cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@"
           CM_WRAPPER
           chmod +x "$GITHUB_WORKSPACE/.ci-cmake/cmake"
-          printf "charset-normalizer==2.1.1\n" > "$GITHUB_WORKSPACE/mapas_sismicos_android_ci_v36/ci-pip-constraints.txt"
+          printf "charset-normalizer==2.1.1\npip==25.3\n" > "$GITHUB_WORKSPACE/mapas_sismicos_android_ci_v36/ci-pip-constraints.txt"
           docker pull ghcr.io/kivy/buildozer:latest
           docker run --rm \
             --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin:ro" \
