@@ -38,20 +38,29 @@ jobs:
         run: |
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
-      - name: Fijar dependencia Python compatible con Android
+      - name: Preparar python-for-android corregido y verificar solucion
         shell: bash
         run: |
           set -euo pipefail
+          # Esta rama incluye el arreglo upstream de wheels Android (PR #3366).
+          git clone --depth 1 --branch develop https://github.com/kivy/python-for-android.git p4a-develop
           python3 - <<'PY'
           from pathlib import Path
+          source = Path("p4a-develop/pythonforandroid/build.py").read_text(encoding="utf-8")
+          assert "pip, platforms, indices, env = state" in source
+          assert "'--only-binary=:all:'" in source
+          assert "*platforms, *indices, _env=env" in source
           spec = Path("mapas_sismicos_android_ci_v36/buildozer.spec")
           original = spec.read_text(encoding="utf-8")
           expected = "requirements = python3,kivy,pillow,pyshp,shapely,pyjnius"
-          assert expected in original, "La configuración de dependencias ha cambiado"
-          replacement = expected + ",charset-normalizer==2.1.1"
-          spec.write_text(original.replace(expected, replacement), encoding="utf-8")
-          print("Verificado:", replacement)
+          assert expected in original, "Cambió el archivo base buildozer.spec"
+          original = original.replace(expected, expected + ",charset-normalizer==2.1.1")
+          original += "\np4a.source_dir = /home/user/hostcwd/p4a-develop\n"
+          spec.write_text(original, encoding="utf-8")
+          print("python-for-android develop: instalación por plataforma Android comprobada.")
+          print("Se utilizará p4a.source_dir y se conservarán los archivos originales de la app.")
           PY
+          git -C p4a-develop log -1 --format='%h %cd %s' --date=short
       - name: Compilar APK ARM64 y x86_64 con Buildozer oficial
         shell: bash
         run: |
