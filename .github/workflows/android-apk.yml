@@ -45,6 +45,7 @@ jobs:
           mkdir -p "$HOME/.buildozer"
           docker pull ghcr.io/kivy/buildozer:latest
           docker run --rm \
+            --env CMAKE_POLICY_VERSION_MINIMUM=3.5 \
             --volume "$GITHUB_WORKSPACE:/home/user/hostcwd" \
             --volume "$HOME/.buildozer:/home/user/.buildozer" \
             --workdir /home/user/hostcwd/mapas_sismicos_android_ci_v36 \
