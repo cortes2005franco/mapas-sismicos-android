@@ -38,6 +38,20 @@ jobs:
         run: |
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
+      - name: Fijar dependencia Python compatible con Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          spec = Path("mapas_sismicos_android_ci_v36/buildozer.spec")
+          original = spec.read_text(encoding="utf-8")
+          expected = "requirements = python3,kivy,pillow,pyshp,shapely,pyjnius"
+          assert expected in original, "La configuración de dependencias ha cambiado"
+          replacement = expected + ",charset-normalizer==2.1.1"
+          spec.write_text(original.replace(expected, replacement), encoding="utf-8")
+          print("Verificado:", replacement)
+          PY
       - name: Compilar APK ARM64 y x86_64 con Buildozer oficial
         shell: bash
         run: |
