@@ -42,12 +42,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.buildozer"
+          mkdir -p "$HOME/.buildozer" "$GITHUB_WORKSPACE/.ci-cmake"
+          # El GEOS de python-for-android usa cmake_minimum_required anterior a CMake 4.
+          # El parámetro debe pasarse a cmake como -D (una variable de entorno NO funciona).
+          cat > "$GITHUB_WORKSPACE/.ci-cmake/cmake" <<'CM_WRAPPER'
+          #!/bin/sh
+          exec /usr/bin/cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@"
+          CM_WRAPPER
+          chmod +x "$GITHUB_WORKSPACE/.ci-cmake/cmake"
           docker pull ghcr.io/kivy/buildozer:latest
           docker run --rm \
-            --env CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin:ro" \
+            --entrypoint /bin/sh \
+            ghcr.io/kivy/buildozer:latest \
+            -c 'test "$(command -v cmake)" = /home/user/.local/bin/cmake && cmake --version'
+          docker run --rm \
             --volume "$GITHUB_WORKSPACE:/home/user/hostcwd" \
             --volume "$HOME/.buildozer:/home/user/.buildozer" \
+            --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin:ro" \
             --workdir /home/user/hostcwd/mapas_sismicos_android_ci_v36 \
             ghcr.io/kivy/buildozer:latest android debug
       - name: Localizar APK
