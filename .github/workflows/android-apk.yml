@@ -63,6 +63,29 @@ jobs:
           print("Llamadas ContentValues.put IS_PENDING corregidas:", len(matches))
           PY
           python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
+      - name: Usar claves MediaStore explícitas compatibles Android 14
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("mapas_sismicos_android_ci_v36/main.py")
+          source = path.read_text(encoding="utf-8")
+          # En PyJNIus algunos campos heredados de MediaColumns pueden leerse como None.
+          # Usar los valores públicos documentados por Android evita claves null en ContentValues.
+          replacements = {
+              "Media.DISPLAY_NAME": '"_display_name"',
+              "Media.MIME_TYPE": '"mime_type"',
+              "Media.RELATIVE_PATH": '"relative_path"',
+          }
+          found = {key: source.count(key) for key in replacements}
+          assert sum(found.values()) >= 1, f"Sin referencias a claves heredadas de MediaStore: {found}"
+          for old, new in replacements.items():
+              source = source.replace(old, new)
+          path.write_text(source, encoding="utf-8")
+          print("MediaStore: claves explícitas aplicadas:", found)
+          PY
+          python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
       - name: Diagnosticar uso de jarray en el código Android
         shell: bash
         run: |
@@ -141,6 +164,29 @@ jobs:
           assert changed != source
           path.write_text(changed, encoding="utf-8")
           print("Llamadas ContentValues.put IS_PENDING corregidas:", len(matches))
+          PY
+          python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
+      - name: Usar claves MediaStore explícitas compatibles Android 14
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("mapas_sismicos_android_ci_v36/main.py")
+          source = path.read_text(encoding="utf-8")
+          # En PyJNIus algunos campos heredados de MediaColumns pueden leerse como None.
+          # Usar los valores públicos documentados por Android evita claves null en ContentValues.
+          replacements = {
+              "Media.DISPLAY_NAME": '"_display_name"',
+              "Media.MIME_TYPE": '"mime_type"',
+              "Media.RELATIVE_PATH": '"relative_path"',
+          }
+          found = {key: source.count(key) for key in replacements}
+          assert sum(found.values()) >= 1, f"Sin referencias a claves heredadas de MediaStore: {found}"
+          for old, new in replacements.items():
+              source = source.replace(old, new)
+          path.write_text(source, encoding="utf-8")
+          print("MediaStore: claves explícitas aplicadas:", found)
           PY
           python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
       - name: Preparar python-for-android corregido y verificar solucion
