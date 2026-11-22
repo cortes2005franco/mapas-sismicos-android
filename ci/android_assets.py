@@ -225,6 +225,68 @@ def _check_sentinel(Image):
         'test old atlas ignored with current offline fallback')
     p.write_text(body,encoding='utf-8')
 
+    # Desktop's earlier Sentinel regressions required fetching cached EOX
+    # imagery. These two tests retain their geographic/mask assertions,
+    # now requiring the Android implementation to work entirely offline.
+    def update_offline_test(path, method, new_method):
+        body=path.read_text(encoding='utf-8')
+        marker='    def '+method+'(self):'
+        assert body.count(marker)==1, 'Se perdió una prueba existente: '+method
+        start=body.index(marker)
+        following=body.find('\\n    def ',start+len(marker))
+        if following<0:
+            following=body.find('\\n\\nif __name__',start+len(marker))
+        if following<0:
+            following=len(body)
+        path.write_text(body[:start]+new_method+body[following:],encoding='utf-8')
+
+    update_offline_test(
+        tests/'test_maps_palette.py','test_shared_scene_and_coast_mask',
+        """    def test_shared_scene_and_coast_mask(self):
+        # Same geographic ocean mask on both global offline appearances.
+        from unittest.mock import patch
+        from PIL import Image
+        from map_styles import render_background
+        physical=Image.new('RGB',(8,8),(75,140,205))
+        coast=Image.new('L',(8,8),0)
+        for y in range(8):
+            for x in range(4): coast.putpixel((x,y),255)
+        with patch('raster_map.raster_background',return_value=physical), \\
+             patch('coastline_mask.ocean_mask',return_value=coast), \\
+             patch('satellite_cache.cached_or_region_satellite',
+                   side_effect=AssertionError('No debe solicitar una escena EOX')):
+            vivid=render_background('.',0,0,(8,8),1200,'sentinel_2016')
+            gentle=render_background('.',0,0,(8,8),1200,'sentinel_maps')
+        self.assertEqual(vivid.size,(8,8))
+        self.assertEqual(gentle.size,(8,8))
+        self.assertNotEqual(vivid.getpixel((0,0)),vivid.getpixel((7,0)))
+        self.assertNotEqual(vivid.getpixel((7,0)),gentle.getpixel((7,0)))
+        self.assertEqual(physical.getpixel((0,0)),(75,140,205))
+""")
+    update_offline_test(
+        tests/'test_palette_reference_v36.py',
+        'test_same_geography_and_same_download_are_used',
+        """    def test_same_geography_and_same_download_are_used(self):
+        # Shared global base and coast mask, with zero Sentinel requests.
+        from unittest.mock import patch
+        from PIL import Image
+        from map_styles import render_background
+        from offline_reference_palette import recolor_physical_map
+        physical=Image.new('RGB',(8,6),(111,161,197))
+        coast=Image.new('L',(8,6),0)
+        for y in range(6):
+            for x in range(4): coast.putpixel((x,y),255)
+        with patch('raster_map.raster_background',return_value=physical), \\
+             patch('coastline_mask.ocean_mask',return_value=coast), \\
+             patch('satellite_cache.cached_or_region_satellite',
+                   side_effect=AssertionError('No debe descargar nada')):
+            result=render_background('.',-20,-70,(8,6),1600,'sentinel_maps')
+        expected=recolor_physical_map(physical,coast,'sentinel_maps',sea_source=physical)
+        self.assertEqual(result.size,(8,6))
+        self.assertEqual(result.tobytes(),expected.tobytes())
+        self.assertNotEqual(result.getpixel((0,0)),result.getpixel((7,0)))
+""")
+
     # Credit the actual, bundled NASA global surface (not Sentinel / EOX).
     p=ROOT/'engine.py'
     s=p.read_text(encoding='utf-8')
@@ -240,7 +302,7 @@ def _check_sentinel(Image):
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py'):
+    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
