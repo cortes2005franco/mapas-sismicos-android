@@ -195,11 +195,11 @@ def _check_sentinel(Image):
     # Natural Earth recoloring must not be mislabeled as Sentinel satellite.
     p=ROOT/'engine.py'
     s=p.read_text(encoding='utf-8')
-    old_credit=" if style in ('sentinel_2016','sentinel_maps'):\\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas."
-    new_credit=(" if style in ('sentinel_2016','sentinel_maps') and (\\n"
-                "    __import__('satellite_cache')._cached_file(DATA,lat,lon,(w,h),span_km).is_file()\\n"
-                "    or __import__('satellite_cache')._find_reusable_region(DATA,lat,lon,(w,h),span_km)\\n"
-                " ):\\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas.")
+    old_credit=" if style in ('sentinel_2016','sentinel_maps'):\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas."
+    new_credit=(" if style in ('sentinel_2016','sentinel_maps') and (\n"
+                "    __import__('satellite_cache')._cached_file(DATA,lat,lon,(w,h),span_km).is_file()\n"
+                "    or __import__('satellite_cache')._find_reusable_region(DATA,lat,lon,(w,h),span_km)\n"
+                " ):\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas.")
     s=replace(s,old_credit,new_credit,'correct imagery attribution')
     p.write_text(s,encoding='utf-8')
 
