@@ -124,8 +124,24 @@ def _check_sentinel(Image):
 '''
     p.write_text(s,encoding='utf-8')
 
+    # Supply Android Python with a verified CA trust bundle for urllib HTTPS.
+    # Never disable certificate validation for Sentinel/EOX requests.
+    p=ROOT/'main.py'
+    s=p.read_text(encoding='utf-8')
+    assert 'SSL_CERT_FILE' not in s, 'SSL configuration already present; inspect manually'
+    bootstrap=(
+        'import os as _ssl_os\\n'
+        'import certifi as _ssl_certifi\\n'
+        '_ssl_os.environ["SSL_CERT_FILE"] = _ssl_certifi.where()\\n'
+        '_ssl_os.environ["REQUESTS_CA_BUNDLE"] = _ssl_certifi.where()\\n'
+    )
+    p.write_text(bootstrap+s,encoding='utf-8')
+
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
+    s=replace(s,'requirements = python3,kivy,pillow,pyshp,shapely,pyjnius',
+                  'requirements = python3,kivy,pillow,pyshp,shapely,pyjnius,certifi',
+                  'CA trust bundle for Android')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip','inclusión ZIP')
     p.write_text(s,encoding='utf-8')
