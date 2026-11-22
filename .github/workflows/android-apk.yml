@@ -42,6 +42,10 @@ jobs:
                   if any(k.lower() in line.lower() for k in keys):
                       print(f"{i}: {line[:250]}")
           PY
+      - name: Adaptar instalación de cartografía y Sentinel a Android
+        shell: bash
+        run: |
+          python3 ci/android_assets.py --patch
       - name: Corregir envío de bytes a MediaStore (PyJNIus)
         shell: bash
         run: |
@@ -167,6 +171,10 @@ jobs:
                   if any(k.lower() in line.lower() for k in keys):
                       print(f"{i}: {line[:250]}")
           PY
+      - name: Adaptar instalación de cartografía y Sentinel a Android
+        shell: bash
+        run: |
+          python3 ci/android_assets.py --patch
       - name: Corregir envío de bytes a MediaStore (PyJNIus)
         shell: bash
         run: |
@@ -233,6 +241,13 @@ jobs:
           print("MediaStore: claves explícitas aplicadas:", found)
           PY
           python3 -m py_compile mapas_sismicos_android_ci_v36/main.py
+      - name: Preparar atlas mundial real para instalar sin internet
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ci/android_assets.py --bundle
+          test -s mapas_sismicos_android_ci_v36/cartografia_base.zip
+          echo "Atlas mundial completo incluido antes de ejecutar Buildozer"
       - name: Preparar python-for-android corregido y verificar solucion
         shell: bash
         run: |
@@ -312,7 +327,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Extraer proyecto
-        run: unzip -oq mapas_sismicos_android_ci_v36.zip -d .
+        run: |
+          unzip -oq mapas_sismicos_android_ci_v36.zip -d .
+          # Atlas geográfico real puede necesitar unos minutos para extraerse.
+          sed -i 's/seq 1 90/seq 1 360/' mapas_sismicos_android_ci_v36/ci/android_emulator_smoke.sh
       - uses: actions/download-artifact@v4
         with:
           name: apk-pendiente-de-pruebas
