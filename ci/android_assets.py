@@ -190,6 +190,22 @@ def _check_sentinel(Image):
     tests=ROOT/'tests'
     tests.mkdir(parents=True, exist_ok=True)
     shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
+    # Preserve existing regression intent while updating obsolete assertions:
+    # a missing satellite scene now must render offline, not raise an error.
+    p=tests/'test_one_time_cache_v15.py'
+    body=p.read_text(encoding='utf-8')
+    body=replace(body,
+        "    with pytest.raises(FileNotFoundError,match='Descargar vista'):\n        map_styles.render_background(tmp_path,-27,-70,(1080,1350),900,'sentinel_2016')",
+        "    import coastline_mask\n    monkeypatch.setattr(coastline_mask,'ocean_mask',\n                        lambda *args,**kwargs: Image.new('L',(1080,1350),0))\n    offline_map=map_styles.render_background(tmp_path,-27,-70,(1080,1350),900,'sentinel_2016')\n    assert offline_map.size==(1080,1350)",
+        'test offline fallback without network')
+    p.write_text(body,encoding='utf-8')
+    p=tests/'test_sentinel_world_v16.py'
+    body=p.read_text(encoding='utf-8')
+    body=replace(body,
+        "    with pytest.raises(FileNotFoundError):\n        map_styles.render_background(tmp_path,-25,-70,(480,600),900,'sentinel_2016')",
+        "    import coastline_mask\n    monkeypatch.setattr(coastline_mask,'ocean_mask',\n                        lambda *args,**kwargs: Image.new('L',(480,600),0))\n    fallback=map_styles.render_background(tmp_path,-25,-70,(480,600),900,'sentinel_2016')\n    assert fallback.size==(480,600)\n    assert fallback.getpixel((240,300))[:3]!=(15,205,40)",
+        'test old atlas ignored with current offline fallback')
+    p.write_text(body,encoding='utf-8')
 
     # EOX attribution belongs only on genuine cached EOX imagery; local
     # Natural Earth recoloring must not be mislabeled as Sentinel satellite.
@@ -208,7 +224,7 @@ def _check_sentinel(Image):
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py'):
+    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
