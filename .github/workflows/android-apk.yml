@@ -298,6 +298,19 @@ jobs:
           # Reducir los mensajes DEBUG excesivos sin cambiar los resultados de las pruebas.
           sed -i 's/^log_level = 2$/log_level = 1/' mapas_sismicos_android_ci_v36/buildozer.spec
           grep -q '^log_level = 1$' mapas_sismicos_android_ci_v36/buildozer.spec
+          # El runner Ubuntu incluye SDK Android, .NET y toolchains ajenos a esta
+          # compilación: Buildozer instala su propio SDK/NDK dentro de Docker.
+          # La ejecución #44977596307 agotó el disco (15 GB libres al iniciar).
+          echo 'Liberar herramientas preinstaladas no utilizadas por Buildozer:'
+          sudo du -sh /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache /usr/share/swift 2>/dev/null || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache /usr/share/swift
+          df -h .
+          # Fallar pronto si sigue sin espacio para ambas arquitecturas.
+          free_kb=$(df -Pk . | awk 'NR==2 {print $4}')
+          if [ "$free_kb" -lt 23000000 ]; then
+            echo "::error::Espacio insuficiente para Buildozer (se requieren 23 GB libres antes de compilar)."
+            exit 1
+          fi
           echo 'Recursos del runner antes de Buildozer:'
           df -h .
           free -h
