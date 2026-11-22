@@ -20,6 +20,28 @@ jobs:
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           find mapas_sismicos_android_ci_v36 -name buildozer.spec -print
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
+      - name: Diagnosticar cartografía y Sentinel antes de empaquetar
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("mapas_sismicos_android_ci_v36")
+          print("ARCHIVOS CARTOGRAFICOS EXISTENTES:")
+          for p in sorted(root.rglob("*")):
+              if p.is_file() and p.suffix.lower() in (".shp", ".shx", ".dbf", ".geojson", ".gpkg", ".tif", ".tiff", ".mbtiles", ".sqlite", ".zip", ".jpg", ".png"):
+                  print(p.relative_to(root), p.stat().st_size)
+          print("REFERENCIAS A DESCARGAS, RUTAS Y SENTINEL:")
+          keys = ("download_data", "mobile_data", "sentinel", "satellite", "Falta cartografía", "cartografia", "source.include", "urllib", "requests", "data_dir", "user_data_dir", "shapefile")
+          for name in ("main.py", "mobile_data.py", "download_data.py", "sentinel_world.py", "satellite_cache.py", "engine.py", "buildozer.spec", "android_runtime_check.py"):
+              p = root / name
+              print("ARCHIVO", name)
+              if not p.exists(): continue
+              lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+              for i, line in enumerate(lines, 1):
+                  if any(k.lower() in line.lower() for k in keys):
+                      print(f"{i}: {line[:250]}")
+          PY
       - name: Corregir envío de bytes a MediaStore (PyJNIus)
         shell: bash
         run: |
@@ -123,6 +145,28 @@ jobs:
         run: |
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           test -f mapas_sismicos_android_ci_v36/buildozer.spec
+      - name: Diagnosticar cartografía y Sentinel antes de empaquetar
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("mapas_sismicos_android_ci_v36")
+          print("ARCHIVOS CARTOGRAFICOS EXISTENTES:")
+          for p in sorted(root.rglob("*")):
+              if p.is_file() and p.suffix.lower() in (".shp", ".shx", ".dbf", ".geojson", ".gpkg", ".tif", ".tiff", ".mbtiles", ".sqlite", ".zip", ".jpg", ".png"):
+                  print(p.relative_to(root), p.stat().st_size)
+          print("REFERENCIAS A DESCARGAS, RUTAS Y SENTINEL:")
+          keys = ("download_data", "mobile_data", "sentinel", "satellite", "Falta cartografía", "cartografia", "source.include", "urllib", "requests", "data_dir", "user_data_dir", "shapefile")
+          for name in ("main.py", "mobile_data.py", "download_data.py", "sentinel_world.py", "satellite_cache.py", "engine.py", "buildozer.spec", "android_runtime_check.py"):
+              p = root / name
+              print("ARCHIVO", name)
+              if not p.exists(): continue
+              lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+              for i, line in enumerate(lines, 1):
+                  if any(k.lower() in line.lower() for k in keys):
+                      print(f"{i}: {line[:250]}")
+          PY
       - name: Corregir envío de bytes a MediaStore (PyJNIus)
         shell: bash
         run: |
