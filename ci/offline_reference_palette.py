@@ -158,15 +158,15 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
             _scale(red, .78, 2), _scale(green, 1.06, 5),
             _scale(blue, .69, 2)))
         sand = Image.merge("RGB", (
-            _scale(red, 1.04, 3), _scale(green, .89, 3),
-            _scale(blue, .80, 4)))
+            _scale(red, .91, 2), _scale(green, .85, 2),
+            _scale(blue, .84, 3)))
     else:
         forest = Image.merge("RGB", (
             _scale(red, .91, 5), _scale(green, 1.05, 7),
             _scale(blue, .78, 5)))
         sand = Image.merge("RGB", (
-            _scale(red, 1.02, 3), _scale(green, .94, 4),
-            _scale(blue, .85, 4)))
+            _scale(red, .93, 4), _scale(green, .91, 3),
+            _scale(blue, .89, 4)))
     land = Image.composite(forest, image, green_mask)
     land = Image.composite(sand, land, dry_mask)
 
@@ -181,12 +181,12 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
     wr, wg, wb = water.split()
     if style == "sentinel_2016":
         ocean = Image.merge("RGB", (
-            _scale(wr, .35, 1), _scale(wg, .70, 7),
-            _scale(wb, 1.08, 7)))
+            _scale(wr, .12, 2), _scale(wg, .25, 9),
+            _scale(wb, .80, 13)))
     else:
         ocean = Image.merge("RGB", (
-            _scale(wr, .46, 3), _scale(wg, .84, 8),
-            _scale(wb, 1.13, 11)))
+            _scale(wr, .15, 3), _scale(wg, .34, 10),
+            _scale(wb, .88, 13)))
     return Image.composite(ocean, land, water_mask.convert("L"))
 
 
