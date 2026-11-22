@@ -233,9 +233,9 @@ def _check_sentinel(Image):
         marker='    def '+method+'(self):'
         assert body.count(marker)==1, 'Se perdió una prueba existente: '+method
         start=body.index(marker)
-        following=body.find('\\n    def ',start+len(marker))
+        following=body.find('\n    def ',start+len(marker))
         if following<0:
-            following=body.find('\\n\\nif __name__',start+len(marker))
+            following=body.find('\n\nif __name__',start+len(marker))
         if following<0:
             following=len(body)
         path.write_text(body[:start]+new_method+body[following:],encoding='utf-8')
