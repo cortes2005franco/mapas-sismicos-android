@@ -50,7 +50,7 @@ def _fetch_original(target):
             if total < 10 * 1024 * 1024:
                 raise ValueError("Descarga incompleta o imagen demasiado pequeña.")
             with target.open("rb") as src:
-                if src.read(3) != b"\\xff\\xd8\\xff":
+                if src.read(3) != b"\xff\xd8\xff":
                     raise ValueError("El archivo no es un JPEG válido.")
             print("NASA Blue Marble descargado", total, "bytes", url,
                   "SHA256", checksum.hexdigest(), flush=True)
