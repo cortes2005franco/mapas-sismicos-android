@@ -295,88 +295,13 @@ jobs:
           CM_WRAPPER
           chmod +x "$GITHUB_WORKSPACE/.ci-cmake/cmake"
           printf "charset-normalizer==2.1.1\npip==25.3\n" > "$GITHUB_WORKSPACE/mapas_sismicos_android_ci_v36/ci-pip-constraints.txt"
-          # Reducir registros DEBUG que saturaron la lectura del último fallo (23 MB).
-          # No se eliminan pruebas, dependencias ni validaciones de Android.
+          # Reducir los mensajes DEBUG excesivos sin cambiar los resultados de las pruebas.
           sed -i 's/^log_level = 2$/log_level = 1/' mapas_sismicos_android_ci_v36/buildozer.spec
-          grep -q '^log_level = 1
-          docker run --rm \
-            --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin:ro" \
-            --entrypoint /bin/sh \
-            ghcr.io/kivy/buildozer:latest \
-            -c 'test "$(command -v cmake)" = /home/user/.local/bin/cmake && cmake --version'
-          docker run --rm \
-            --volume "$GITHUB_WORKSPACE:/home/user/hostcwd" \
-            --volume "$HOME/.buildozer:/home/user/.buildozer" \
-            --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin" \
-            --env PIP_CONSTRAINT=/home/user/hostcwd/mapas_sismicos_android_ci_v36/ci-pip-constraints.txt \
-            --workdir /home/user/hostcwd/mapas_sismicos_android_ci_v36 \
-            ghcr.io/kivy/buildozer:latest android debug
-      - name: Localizar APK
-        run: test -n "$(find mapas_sismicos_android_ci_v36/bin -name '*.apk' -type f -print -quit)"
-      - name: APK sin verificar
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-pendiente-de-pruebas
-          path: mapas_sismicos_android_ci_v36/bin/*.apk
-          if-no-files-found: error
-  emuladores-android:
-    needs: compilar-apk
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        api-level: [29, 34]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Extraer proyecto
-        run: |
-          unzip -oq mapas_sismicos_android_ci_v36.zip -d .
-          # Atlas geográfico real puede necesitar unos minutos para extraerse.
-          sed -i 's/seq 1 90/seq 1 360/' mapas_sismicos_android_ci_v36/ci/android_emulator_smoke.sh
-      - uses: actions/download-artifact@v4
-        with:
-          name: apk-pendiente-de-pruebas
-          path: mapas_sismicos_android_ci_v36/bin
-      - name: Activar KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Iniciar emulador y ejecutar comprobaciones Android
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api-level }}
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: cd mapas_sismicos_android_ci_v36 && bash ci/android_emulator_smoke.sh
-      - name: Guardar registros y capturas
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: resultados-android-${{ matrix.api-level }}
-          path: mapas_sismicos_android_ci_v36/ci_resultados/
-          if-no-files-found: ignore
-  apk-comprobada:
-    needs: emuladores-android
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: apk-pendiente-de-pruebas
-          path: apk
-      - name: Publicar APK solo si los emuladores superaron las pruebas
-        uses: actions/upload-artifact@v4
-        with:
-          name: MAPAS-SISMICOS-APK-PROBADA-ANDROID10-Y-14
-          path: apk/*.apk
-          if-no-files-found: error
- mapas_sismicos_android_ci_v36/buildozer.spec
-          echo 'Diagnóstico de recursos antes de Buildozer:'
+          grep -q '^log_level = 1$' mapas_sismicos_android_ci_v36/buildozer.spec
+          echo 'Recursos del runner antes de Buildozer:'
           df -h .
           free -h
-          trap 'echo "Diagnóstico de recursos al terminar Buildozer:"; df -h .; free -h' EXIT
+          trap 'echo "Recursos del runner después de Buildozer:"; df -h .; free -h' EXIT
           docker pull ghcr.io/kivy/buildozer:latest
           docker run --rm \
             --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin:ro" \
