@@ -156,6 +156,13 @@ def _check_sentinel(Image):
     assets=ROOT/'assets'
     assets.mkdir(exist_ok=True)
     shutil.copyfile(font,assets/'DejaVuSans-Bold.ttf')
+    regular=font.with_name('DejaVuSans.ttf')
+    if not regular.is_file():
+        raise FileNotFoundError('Install DejaVu regular font before packaging')
+    shutil.copyfile(regular,assets/'DejaVuSans.ttf')
+    license_path=Path('/usr/share/doc/fonts-dejavu-core/copyright')
+    if license_path.is_file():
+        shutil.copyfile(license_path,assets/'FONT-LICENSE.txt')
     matched=0
     source="for p in ['/system/fonts/Roboto-Bold.ttf'"
     replacement="for p in [str(__import__('pathlib').Path(__file__).resolve().parent/'assets'/'DejaVuSans-Bold.ttf'),'/system/fonts/Roboto-Bold.ttf'"
@@ -164,18 +171,44 @@ def _check_sentinel(Image):
         if source in body:
             matched+=body.count(source)
             py.write_text(body.replace(source,replacement),encoding='utf-8')
-    assert matched>=1, 'Font loader changed; inspect font embedding'
+    # Countries use a separate font loader and marine labels a regular face.
+    country=ROOT/'continental.py'
+    body=country.read_text(encoding='utf-8')
+    old_country="for fname in ['/system/fonts/Roboto-Bold.ttf'"
+    new_country="for fname in [str(Path(__file__).resolve().parent/'assets'/'DejaVuSans-Bold.ttf'),'/system/fonts/Roboto-Bold.ttf'"
+    assert body.count(old_country)==1, 'Country label font loader changed'
+    country.write_text(body.replace(old_country,new_country),encoding='utf-8')
+    marine=ROOT/'marine_labels.py'
+    body=marine.read_text(encoding='utf-8')
+    old_marine="font_path='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'"
+    new_marine="font_path=str(Path(__file__).resolve().parent/'assets'/'DejaVuSans.ttf')"
+    assert body.count(old_marine)==1, 'Marine font loader changed'
+    marine.write_text(body.replace(old_marine,new_marine),encoding='utf-8')
+    assert matched>=1, 'City font loader changed; inspect font embedding'
+
 
     tests=ROOT/'tests'
     tests.mkdir(parents=True, exist_ok=True)
     shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
+
+    # EOX attribution belongs only on genuine cached EOX imagery; local
+    # Natural Earth recoloring must not be mislabeled as Sentinel satellite.
+    p=ROOT/'engine.py'
+    s=p.read_text(encoding='utf-8')
+    old_credit=" if style in ('sentinel_2016','sentinel_maps'):\\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas."
+    new_credit=(" if style in ('sentinel_2016','sentinel_maps') and (\\n"
+                "    __import__('satellite_cache')._cached_file(DATA,lat,lon,(w,h),span_km).is_file()\\n"
+                "    or __import__('satellite_cache')._find_reusable_region(DATA,lat,lon,(w,h),span_km)\\n"
+                " ):\\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas.")
+    s=replace(s,old_credit,new_credit,'correct imagery attribution')
+    p.write_text(s,encoding='utf-8')
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','tests/test_android_offline_palette.py'):
+    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
