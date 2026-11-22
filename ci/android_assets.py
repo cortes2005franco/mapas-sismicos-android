@@ -148,6 +148,24 @@ def _check_sentinel(Image):
     p.write_text(s,encoding='utf-8')
 
     shutil.copyfile('ci/offline_reference_palette.py', ROOT/'offline_reference_palette.py')
+    # Bundle the same redistributable DejaVu Bold used on Linux Mint.
+    # Android's system font paths vary and can silently fall back to 8px text.
+    font=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')
+    if not font.is_file():
+        raise FileNotFoundError('Install fonts-dejavu-core before packaging')
+    assets=ROOT/'assets'
+    assets.mkdir(exist_ok=True)
+    shutil.copyfile(font,assets/'DejaVuSans-Bold.ttf')
+    matched=0
+    source="for p in ['/system/fonts/Roboto-Bold.ttf'"
+    replacement="for p in [str(__import__('pathlib').Path(__file__).resolve().parent/'assets'/'DejaVuSans-Bold.ttf'),'/system/fonts/Roboto-Bold.ttf'"
+    for py in ROOT.glob('*.py'):
+        body=py.read_text(encoding='utf-8')
+        if source in body:
+            matched+=body.count(source)
+            py.write_text(body.replace(source,replacement),encoding='utf-8')
+    assert matched>=1, 'Font loader changed; inspect font embedding'
+
     tests=ROOT/'tests'
     tests.mkdir(parents=True, exist_ok=True)
     shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
@@ -155,7 +173,7 @@ def _check_sentinel(Image):
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
-                  'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip','inclusión ZIP')
+                  'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
     for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','tests/test_android_offline_palette.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
