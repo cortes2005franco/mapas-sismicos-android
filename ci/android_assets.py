@@ -27,7 +27,7 @@ def patch():
         'botón mapas')
     s=replace(s,
         "        def action():\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
-        "        def action():\n            from mobile_data import ensure_cartography\n            ensure_cartography(self.data_dir,self._status)\n            if style in ('sentinel_2016','sentinel_maps'):\n                from satellite_cache import cached_or_region_satellite,prepare_satellite_region\n                try:\n                    cached_or_region_satellite(self.data_dir,lat,lon,res,span)\n                except FileNotFoundError:\n                    self._status('Descargando región Sentinel 2016 por internet...')\n                    prepare_satellite_region(self.data_dir,lat,lon,res,span,notify=self._status)\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
+        "        def action():\n            from mobile_data import ensure_cartography\n            ensure_cartography(self.data_dir,self._status)\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
         'generación cartografía y Sentinel')
     p.write_text(s,encoding='utf-8')
 
@@ -111,6 +111,17 @@ def _check_atlas(app,engine,Image):
             assert im.getbbox() is not None
     finally:
         output.unlink(missing_ok=True)
+    # Native Android must render both reference styles from genuine offline data.
+    for style in ('sentinel_2016','sentinel_maps'):
+        target=Path(app.user_data_dir)/('atlas_'+style+'.png')
+        try:
+            result=engine.generate(-27.3667,-70.3333,resolution=(1080,1350),span_km=450,
+                                   style=style,output=target)
+            with Image.open(result) as im:
+                assert im.size==(1080,1350), style
+                assert im.getbbox() is not None, style
+        finally:
+            target.unlink(missing_ok=True)
 
 def _check_sentinel(Image):
     from satellite_cache import download_satellite_online,cached_satellite,_cached_file
@@ -124,30 +135,31 @@ def _check_sentinel(Image):
 '''
     p.write_text(s,encoding='utf-8')
 
-    # Supply Android Python with a verified CA trust bundle for urllib HTTPS.
-    # Never disable certificate validation for Sentinel/EOX requests.
-    p=ROOT/'main.py'
+    # Android-only offline fallback. Desktop's original satellite rendering
+    # remains untouched when a genuine cached scene is available.
+    p=ROOT/'map_styles.py'
     s=p.read_text(encoding='utf-8')
-    assert 'SSL_CERT_FILE' not in s, 'SSL configuration already present; inspect manually'
-    bootstrap=(
-        'import os as _ssl_os\\n'
-        'import certifi as _ssl_certifi\\n'
-        '_ssl_os.environ["SSL_CERT_FILE"] = _ssl_certifi.where()\\n'
-        '_ssl_os.environ["REQUESTS_CA_BUNDLE"] = _ssl_certifi.where()\\n'
-    )
-    p.write_text(bootstrap+s,encoding='utf-8')
+    s=replace(s,
+        "        sat = cached_or_region_satellite(data_dir, lat, lon, size, span_km).convert('RGB')",
+        "        try:\n            sat = cached_or_region_satellite(data_dir, lat, lon, size, span_km).convert('RGB')\n        except FileNotFoundError:\n            from offline_reference_palette import offline_reference_background\n            return offline_reference_background(data_dir, lat, lon, size, span_km, style)",
+        'offline fallback sin descargas')
+    s=s.replace("'Sentinel-2 2016 (descarga por coordenada)'", "'Relieve satelital offline (colores)'")
+    s=s.replace("'Sentinel estilo Maps (solo colores)'", "'Relieve estilo Maps offline'")
+    p.write_text(s,encoding='utf-8')
+
+    shutil.copyfile('ci/offline_reference_palette.py', ROOT/'offline_reference_palette.py')
+    tests=ROOT/'tests'
+    tests.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'requirements = python3,kivy,pillow,pyshp,shapely,pyjnius',
-                  'requirements = python3,kivy,pillow,pyshp,shapely,pyjnius,certifi',
-                  'CA trust bundle for Android')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip','inclusión ZIP')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','android_runtime_check.py'):
+    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','tests/test_android_offline_palette.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
-    print('Android: mapas base incluidos + arranque automático + Sentinel a demanda + pruebas geográficas reales')
+    print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
 def bundle():
     sys.path.insert(0,str(ROOT.resolve()))
