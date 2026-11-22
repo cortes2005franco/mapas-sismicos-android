@@ -1,8 +1,11 @@
 """Checks for the offline visual fallback that preserves original map geometry."""
 import unittest
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from PIL import Image
-from offline_reference_palette import recolor_physical_map
+from offline_reference_palette import recolor_physical_map, _tiled_world_background, atlas_ready
 from map_styles import render_background
 
 
@@ -20,6 +23,35 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         self.assertTrue(175 < sand[0] < 235 and 120 < sand[1] < 185, sand)
         self.assertEqual(snow, (255, 255, 255))
         self.assertTrue(sea[2] > 110 and sea[0] < 20 and sea[1] < 65, sea)
+
+    def test_global_tiles_keep_peru_coordinates_and_cross_antimeridian(self):
+        # Unit-test patterns are only test fixtures, never deployed map assets.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / 'satellite_world'
+            folder.mkdir()
+            meta = {'width': 240, 'height': 120, 'tile_size': 20}
+            (folder/'manifest.json').write_text(json.dumps(meta), encoding='utf-8')
+            for row in range(6):
+                for col in range(12):
+                    color=(20+col*17, 20+row*34, 65)
+                    Image.new('RGB',(20,20),color).save(
+                        folder/f'bmng_200406_r{row:02d}_c{col:02d}.jpg',
+                        quality=99, subsampling=0)
+            # No fixture may masquerade as real NASA atlas in a published APK.
+            self.assertFalse(atlas_ready(root))
+            im = _tiled_world_background(folder, -17.75, -69.71, (240,300), 1600,
+                                          validate=False)
+            self.assertEqual(im.size,(240,300))
+            peru=im.getpixel((120,150))
+            self.assertTrue(abs(peru[0]-(20+3*17))<9,peru)
+            self.assertTrue(abs(peru[1]-(20+3*34))<9,peru)
+            wrapped=_tiled_world_background(folder,0,179.7,(240,300),600,
+                                             validate=False)
+            self.assertTrue(wrapped.getpixel((20,150))[0]>180,
+                            'West side must use tile at +179 degrees')
+            self.assertTrue(wrapped.getpixel((220,150))[0]<40,
+                            'East side must wrap to -179 degrees')
 
     def test_offline_fallback_does_not_download_or_change_dimensions(self):
         image = Image.new('RGB', (8, 6), (150, 194, 134))
