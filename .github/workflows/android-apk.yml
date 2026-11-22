@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - mapas_sismicos_android_ci_v36.zip
+      - ci/android_assets.py
+      - ci/offline_reference_palette.py
+      - ci/test_android_offline_palette.py
       - .github/workflows/android-apk.yml
 permissions:
   contents: read
@@ -42,6 +45,14 @@ jobs:
                   if any(k.lower() in line.lower() for k in keys):
                       print(f"{i}: {line[:250]}")
           PY
+      - name: Garantizar la fuente DejaVu de Linux Mint para Android
+        shell: bash
+        run: |
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then
+            sudo apt-get update -qq
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y fonts-dejavu-core
+          fi
+          test -s /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
       - name: Adaptar instalación de cartografía y Sentinel a Android
         shell: bash
         run: |
@@ -171,6 +182,14 @@ jobs:
                   if any(k.lower() in line.lower() for k in keys):
                       print(f"{i}: {line[:250]}")
           PY
+      - name: Garantizar la fuente DejaVu de Linux Mint para Android
+        shell: bash
+        run: |
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then
+            sudo apt-get update -qq
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y fonts-dejavu-core
+          fi
+          test -s /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
       - name: Adaptar instalación de cartografía y Sentinel a Android
         shell: bash
         run: |
