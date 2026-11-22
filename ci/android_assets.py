@@ -22,14 +22,25 @@ def patch():
         "            if not smoke:\n                from mobile_data import ensure_cartography\n                self._run(lambda: (ensure_cartography(self.data_dir,self._status),\n                                   self._status('Cartografía offline instalada. Ya puedes generar mapas.')))\n            if smoke:\n                def run():",
         'instalación automática')
     s=replace(s,
-        "        from mobile_data import download_all\n        def action():\n            download_all(self.data_dir,self._status)",
-        "        from mobile_data import ensure_cartography\n        def action():\n            ensure_cartography(self.data_dir,self._status)",
-        'botón mapas')
+        "        self.download_button=button('Descargar / actualizar cartografía',self.download_base)\n"
+        "        self.sentinel_button=button('Descargar vista / región Sentinel',self.download_sentinel)\n",
+        "", 'eliminar ambos botones de descarga')
+    s=replace(s,
+        "        self._controls=[self.generate_button,self.download_button,self.sentinel_button]",
+        "        self._controls=[self.generate_button,self.gallery_button,self.save_button,self.share_button]",
+        'controles activos sin descargas')
+    s=replace(s,
+        "        self.status=Label(text='Instala la cartografía una vez antes de generar.',font_size=dp(13),",
+        "        self.status=Label(text='Atlas mundial offline incluido con la aplicación.',font_size=dp(13),",
+        'estado inicial sin solicitud de descarga')
     s=replace(s,
         "        def action():\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
         "        def action():\n            from mobile_data import ensure_cartography\n            ensure_cartography(self.data_dir,self._status)\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
         'generación cartografía y Sentinel')
     p.write_text(s,encoding='utf-8')
+    assert 'self.download_button=button(' not in s
+    assert 'self.sentinel_button=button(' not in s
+    assert "self._controls=[self.generate_button,self.gallery_button,self.save_button,self.share_button]" in s
 
     p=ROOT/'mobile_data.py'
     s=p.read_text(encoding='utf-8')
@@ -39,7 +50,9 @@ def patch():
 REQUIRED_BASE_LAYERS=('land','countries','country_areas','lakes','marine','cities','relief')
 
 def base_ready(data_dir):
-    return all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
+    from offline_reference_palette import atlas_ready
+    return (all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
+            and atlas_ready(data_dir))
 
 def ensure_cartography(data_dir,status=None):
     """Install offline atlas lazily and safely; use online original sources as fallback."""
@@ -56,9 +69,9 @@ def ensure_cartography(data_dir,status=None):
             suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt'}
             for index, entry in enumerate(entries,1):
                 parts=Path(entry.filename).parts
-                if (len(parts)!=2 or parts[0] not in REQUIRED_BASE_LAYERS
+                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world')
                     or Path(parts[1]).name!=parts[1]
-                    or Path(parts[1]).suffix.lower() not in suffixes):
+                    or Path(parts[1]).suffix.lower() not in (suffixes | {'.json'})):
                     raise ValueError('Archivo inesperado en el atlas: '+entry.filename)
                 output=dest/parts[0]/parts[1]
                 if output.is_file() and output.stat().st_size==entry.file_size:
@@ -78,14 +91,8 @@ def ensure_cartography(data_dir,status=None):
         if base_ready(dest):
             if status: status('Cartografía mundial instalada para usar sin internet.')
             return dest
-    if status: status('Descargando cartografía original por internet...')
-    try:
-        download_all(dest,status=status)
-    except Exception as exc:
-        raise RuntimeError('No se pudo instalar la cartografía. Conéctate a internet y usa «Descargar / actualizar cartografía». '+str(exc)) from exc
-    if not base_ready(dest):
-        raise RuntimeError('La cartografía no está completa: comprueba internet y espacio libre.')
-    return dest
+    raise RuntimeError('La cartografía offline incluida está ausente o incompleta. '
+                       'Reinstala la APK verificada y comprueba el espacio libre.')
 '''
     p.write_text(s,encoding='utf-8')
 
@@ -99,9 +106,14 @@ def ensure_cartography(data_dir,status=None):
 
 def _check_atlas(app,engine,Image):
     from mobile_data import base_ready,ensure_cartography
+    from offline_reference_palette import atlas_ready
     assert (Path(__file__).resolve().parent/'cartografia_base.zip').is_file(), 'APK sin cartografía incluida'
     ensure_cartography(app.data_dir)
     assert base_ready(app.data_dir), 'Faltan capas originales Natural Earth/GeoNames'
+    assert atlas_ready(app.data_dir), 'Faltan 72 teselas NASA Blue Marble verdaderas'
+    fontdir=Path(__file__).resolve().parent/'assets'
+    assert (fontdir/'DejaVuSans-Bold.ttf').is_file(), 'Falta fuente local de ciudades'
+    assert (fontdir/'DejaVuSans.ttf').is_file(), 'Falta fuente local de océanos'
     output=Path(app.user_data_dir)/'atlas_nativo_1080.png'
     try:
         result=engine.generate(-27.3667,-70.3333,resolution=(1080,1350),span_km=450,
@@ -111,11 +123,11 @@ def _check_atlas(app,engine,Image):
             assert im.getbbox() is not None
     finally:
         output.unlink(missing_ok=True)
-    # Native Android must render both reference styles from genuine offline data.
+    # Generate BOTH reference styles at Peru/Chile location using genuine atlas.
     for style in ('sentinel_2016','sentinel_maps'):
         target=Path(app.user_data_dir)/('atlas_'+style+'.png')
         try:
-            result=engine.generate(-27.3667,-70.3333,resolution=(1080,1350),span_km=450,
+            result=engine.generate(-17.75,-69.71,resolution=(1080,1350),span_km=1600,
                                    style=style,output=target)
             with Image.open(result) as im:
                 assert im.size==(1080,1350), style
@@ -139,10 +151,16 @@ def _check_sentinel(Image):
     # remains untouched when a genuine cached scene is available.
     p=ROOT/'map_styles.py'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,
-        "        sat = cached_or_region_satellite(data_dir, lat, lon, size, span_km).convert('RGB')",
-        "        try:\n            sat = cached_or_region_satellite(data_dir, lat, lon, size, span_km).convert('RGB')\n        except FileNotFoundError:\n            from offline_reference_palette import offline_reference_background\n            return offline_reference_background(data_dir, lat, lon, size, span_km, style)",
-        'offline fallback sin descargas')
+    start_marker="    if style in ('sentinel_2016', 'sentinel_maps'):\n"
+    end_marker="    im = raster_background(data_dir, lat, lon, size, span_km, style='natural_i')\n"
+    assert s.count(start_marker)==1 and s.count(end_marker)==1, 'Cambió el motor de estilos Android'
+    start=s.index(start_marker)
+    end=s.index(end_marker,start)
+    s=s[:start]+(
+        "    if style in ('sentinel_2016', 'sentinel_maps'):\n"
+        "        from offline_reference_palette import offline_reference_background\n"
+        "        return offline_reference_background(data_dir, lat, lon, size, span_km, style)\n"
+    )+s[end:]
     s=s.replace("'Sentinel-2 2016 (descarga por coordenada)'", "'Relieve satelital offline (colores)'")
     s=s.replace("'Sentinel estilo Maps (solo colores)'", "'Relieve estilo Maps offline'")
     p.write_text(s,encoding='utf-8')
@@ -207,20 +225,18 @@ def _check_sentinel(Image):
         'test old atlas ignored with current offline fallback')
     p.write_text(body,encoding='utf-8')
 
-    # EOX attribution belongs only on genuine cached EOX imagery; local
-    # Natural Earth recoloring must not be mislabeled as Sentinel satellite.
+    # Credit the actual, bundled NASA global surface (not Sentinel / EOX).
     p=ROOT/'engine.py'
     s=p.read_text(encoding='utf-8')
-    old_credit=" if style in ('sentinel_2016','sentinel_maps'):\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas."
-    new_credit=(" if style in ('sentinel_2016','sentinel_maps') and (\n"
-                "    __import__('satellite_cache')._cached_file(DATA,lat,lon,(w,h),span_km).is_file()\n"
-                "    or __import__('satellite_cache')._find_reusable_region(DATA,lat,lon,(w,h),span_km)\n"
-                " ):\n  # El servicio EOX exige crédito visible incrustado en imágenes exportadas.")
-    s=replace(s,old_credit,new_credit,'correct imagery attribution')
+    s=replace(s,
+        "  from satellite_cache import ATTRIBUTION",
+        "  ATTRIBUTION='NASA Blue Marble | Natural Earth | GeoNames'",
+        'crédito de fuente mundial real')
     p.write_text(s,encoding='utf-8')
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
+    s=replace(s,'version = 0.2.0','version = 0.3.0','version APK')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
@@ -236,6 +252,11 @@ def bundle():
     for key in NEEDED:
         if not ready(folder,key):
             raise RuntimeError('Falta capa geográfica: '+key)
+    from nasa_world_bundle import bundle_nasa_world
+    from offline_reference_palette import atlas_ready
+    nasa_dir=ROOT/'satellite_world'
+    bundle_nasa_world(nasa_dir)
+    assert atlas_ready(ROOT), 'Falta cartografía NASA auténtica mundial'
     count=0
     with ZipFile(ARCHIVE,'w',ZIP_DEFLATED,compresslevel=3,allowZip64=True) as atlas:
         for key in NEEDED:
@@ -243,12 +264,19 @@ def bundle():
                 if file.is_file() and file.suffix.lower() in ('.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt'):
                     atlas.write(file,f'{key}/{file.name}')
                     count+=1
+        for file in sorted(nasa_dir.iterdir()):
+            if file.is_file() and file.suffix.lower() in ('.jpg','.json'):
+                atlas.write(file,f'satellite_world/{file.name}')
+                count+=1
     with ZipFile(ARCHIVE) as check:
-        assert count>=15,'Atlas incompleto'
+        assert count>=15+72+1,'Atlas completo: capas geográficas y 72 teselas NASA'
         assert all(any(x.startswith(key+'/') for x in check.namelist()) for key in NEEDED)
+        assert 'satellite_world/manifest.json' in check.namelist()
+        assert len([n for n in check.namelist() if n.startswith('satellite_world/bmng_200406_r') and n.endswith('.jpg')])==72
     assert 'json,zip' in (ROOT/'buildozer.spec').read_text(encoding='utf-8')
     print('Cartografía original incluida:',count,'archivos;',round(ARCHIVE.stat().st_size/1048576,1),'MiB')
     shutil.rmtree(folder)
+    shutil.rmtree(nasa_dir)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
