@@ -53,6 +53,23 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         self.assertTrue(165 < bright_arid[0] < 215 and bright_arid[0] > arid[0], bright_arid)
         self.assertNotEqual(vivid.tobytes(), soft.tobytes())
 
+    def test_old_blue_marble_snow_is_styled_only_in_central_andes(self):
+        old=Image.new('RGB',(24,30),(246,245,242))
+        water=Image.new('L',old.size,0)
+        base=recolor_physical_map(old,water,'sentinel_2016')
+        central=recolor_physical_map(old,water,'sentinel_2016',
+                                     view=(-32,-70,old.size,600))
+        outside=recolor_physical_map(old,water,'sentinel_2016',
+                                     view=(-8,-70,old.size,600))
+        self.assertEqual(base.tobytes(),outside.tobytes(),
+                         'No cambiar nieve fuera de la región solicitada')
+        warm=central.getpixel((12,15))
+        self.assertTrue(warm[0]>warm[1]>warm[2] and warm[0]<225,
+                        'Blanco antiguo debe adoptar matiz de roca')
+        self.assertEqual(old.getpixel((12,15)),(246,245,242))
+        # This styling must never imply up-to-date observed snow coverage.
+        self.assertEqual(central.size,old.size)
+
     def test_global_tiles_keep_peru_coordinates_and_cross_antimeridian(self):
         # Unit-test patterns are only test fixtures, never deployed map assets.
         with TemporaryDirectory() as directory:
