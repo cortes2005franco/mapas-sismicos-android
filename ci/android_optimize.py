@@ -67,6 +67,11 @@ def apply(root):
         "from mobile_coord_text import extract_report_coordinates as coordinates\n"
         "RESOLUTIONS=[(1080,1350),(2160,2700),(3240,4050)]",
         "configuración de la UI sin Shapely al iniciar")
+    source = replace_once(source,
+        "    ('Intercontinental (8500 km)',8500),",
+        "    ('Intercontinental (8500 km)',8500),\n"
+        "    ('Mundial: todos los continentes',40000),",
+        "agregar vista mundial de 360 grados")
     settings.write_text(source, encoding="utf-8")
 
     main = root/"main.py"
@@ -118,6 +123,20 @@ def apply(root):
         "            self._prepare_engine()\n"
         "            from engine import generate",
         "generación en hilo secundario")
+    # The full-world view does not import any expensive Shapely engine.
+    # Every continent is visible in the same fixed [-180,180] raster.
+    source = replace_once(source,
+        "            self._prepare_engine()\n"
+        "            from engine import generate",
+        "            if span==40000:\n"
+        "                from android_world_view import render as _world_render\n"
+        "                def generate(lat,lon,resolution,span_km,style,output,notify=None):\n"
+        "                    return _world_render(self.data_dir,lat,lon,resolution,style,output,notify)\n"
+        "            else:\n"
+        "                self._prepare_engine()\n"
+        "                from engine import generate",
+        "ruta mundial ligera sin importar el motor GIS")
+
     # Exact-repeat requests reuse their successful PNG immediately.
     # Never key by rough coordinate rounding that could move the epicenter.
     source = replace_once(source,
@@ -150,6 +169,7 @@ def apply(root):
 
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 2
+    assert "if span==40000:" in source
     main.write_text(source, encoding="utf-8")
 
     raster = root/"raster_map.py"
