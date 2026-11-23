@@ -31,7 +31,8 @@ def _scale(channel, multiplier, offset=0):
 
 
 def _tile_path(folder, row, col):
-    return Path(folder) / f"bmng_200406_r{row:02d}_c{col:02d}.jpg"
+    prefix = "ne_relief" if Path(folder).name=="relief_fast" else "bmng_200406"
+    return Path(folder) / f"{prefix}_r{row:02d}_c{col:02d}.jpg"
 
 
 def atlas_ready(data_dir):
@@ -184,8 +185,8 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
 
     if style == "sentinel_2016":
         forest = Image.merge("RGB", (
-            _scale(red, .84, 26), _scale(green, 1.09, 31),
-            _scale(blue, .82, 27)))
+            _scale(red, .76, 22), _scale(green, 1.16, 30),
+            _scale(blue, 1.05, 24)))
         sand = Image.merge("RGB", (
             _scale(red, .69, 79), _scale(green, .68, 70),
             _scale(blue, .74, 60)))
@@ -194,8 +195,8 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
             _scale(blue, 1.01, 12)))
     else:
         forest = Image.merge("RGB", (
-            _scale(red, .92, 29), _scale(green, 1.08, 33),
-            _scale(blue, .91, 30)))
+            _scale(red, .80, 24), _scale(green, 1.16, 30),
+            _scale(blue, 1.00, 28)))
         sand = Image.merge("RGB", (
             _scale(red, .69, 83), _scale(green, .68, 75),
             _scale(blue, .74, 65)))
@@ -219,15 +220,15 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
     wr, wg, wb = physical.split()
     if style == "sentinel_2016":
         ocean = Image.merge("RGB", (
-            _scale(wr, .47, 16), _scale(wg, .54, 17),
-            _scale(wb, .66, 20)))
+            _scale(wr, .10, 10), _scale(wg, .19, 12),
+            _scale(wb, .48, 19)))
         lake = Image.merge("RGB", (
             _scale(wr, .28, 12), _scale(wg, .47, 22),
             _scale(wb, .65, 17)))
     else:
         ocean = Image.merge("RGB", (
-            _scale(wr, .51, 18), _scale(wg, .60, 20),
-            _scale(wb, .70, 23)))
+            _scale(wr, .11, 11), _scale(wg, .20, 12),
+            _scale(wb, .50, 19)))
         lake = Image.merge("RGB", (
             _scale(wr, .33, 15), _scale(wg, .51, 22),
             _scale(wb, .68, 20)))
