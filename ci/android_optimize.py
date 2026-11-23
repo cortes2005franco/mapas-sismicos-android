@@ -118,6 +118,36 @@ def apply(root):
         "            self._prepare_engine()\n"
         "            from engine import generate",
         "generación en hilo secundario")
+    # Exact-repeat requests reuse their successful PNG immediately.
+    # Never key by rough coordinate rounding that could move the epicenter.
+    source = replace_once(source,
+        "            target=self.export_dir/f'Epicentro_{lat:.5f}_{lon:.5f}_{datetime.now():%Y%m%d_%H%M%S_%f}.png'\\n"
+        "            path=generate(lat,lon,resolution=res,span_km=span,style=style,output=target,\\n"
+        "                          notify=self._status)",
+        "            request_key=(lat,lon,span,tuple(res),style)\\n"
+        "            cached=getattr(self,'_cached_file',None)\\n"
+        "            if (getattr(self,'_cached_request',None)==request_key and cached\\n"
+        "                and Path(cached).is_file()):\\n"
+        "                path=Path(cached)\\n"
+        "                self._status('Mapa repetido: reutilizando imagen generada.')\\n"
+        "            else:\\n"
+        "                target=self.export_dir/f'Epicentro_{lat:.5f}_{lon:.5f}_{datetime.now():%Y%m%d_%H%M%S_%f}.png'\\n"
+        "                path=generate(lat,lon,resolution=res,span_km=span,style=style,output=target,\\n"
+        "                              notify=self._status)\\n"
+        "                self._cached_request=request_key\\n"
+        "                self._cached_file=Path(path)",
+        "reusar salida exacta de un mapa sin recalcular")
+    source = replace_once(source,
+        "            with PILImage.open(path) as img:\\n"
+        "                img.thumbnail((750,1100),PILImage.Resampling.BILINEAR)\\n"
+        "                img.convert('RGB').save(thumb,format='PNG')",
+        "            if getattr(self,'_preview_for_path',None)!=Path(path) or not thumb.is_file():\\n"
+        "                with PILImage.open(path) as img:\\n"
+        "                    img.thumbnail((750,1100),PILImage.Resampling.BILINEAR)\\n"
+        "                    img.convert('RGB').save(thumb,format='PNG')\\n"
+        "                self._preview_for_path=Path(path)",
+        "reusar vista previa")
+
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 2
     main.write_text(source, encoding="utf-8")
