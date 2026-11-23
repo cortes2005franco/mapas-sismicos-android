@@ -111,7 +111,8 @@ def ensure_cartography(data_dir,status=None):
     s=p.read_text(encoding='utf-8')
     s=replace(s,
         "    record('png_completo_1080', lambda: _check_map(engine, Image))",
-        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))",
+        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))
+    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())",
         'smoke cartografía real')
     s += '''
 
@@ -158,6 +159,12 @@ def _check_sentinel(Image):
         mosaic.save(target)
         assert cached_satellite(directory,-27.36,-70.33,(120,150),450).size==(120,150)
 '''
+    s += """
+def _check_report_coordinates():
+    from mobile_coord_text import extract_report_coordinates
+    report = "M 5.3, hora 2026/11/23 02:35:31 UTC. Lat: -17.75, Lon: -69.71, Prof 118 km"
+    assert extract_report_coordinates(report) == (-17.75,-69.71)
+"""
     p.write_text(s,encoding='utf-8')
 
     # Android-only offline fallback. Desktop's original satellite rendering
@@ -180,6 +187,7 @@ def _check_sentinel(Image):
 
     shutil.copyfile('ci/offline_reference_palette.py', ROOT/'offline_reference_palette.py')
     shutil.copyfile('ci/android_fast_relief.py', ROOT/'android_fast_relief.py')
+    shutil.copyfile('ci/android_coord_text.py', ROOT/'mobile_coord_text.py')
     # Bundle the same redistributable DejaVu Bold used on Linux Mint.
     # Android's system font paths vary and can silently fall back to 8px text.
     font=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')
@@ -222,6 +230,7 @@ def _check_sentinel(Image):
     tests=ROOT/'tests'
     tests.mkdir(parents=True, exist_ok=True)
     shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
+    shutil.copyfile('ci/test_android_coord_text.py',tests/'test_android_coord_text.py')
     # Preserve existing regression intent while updating obsolete assertions:
     # a missing satellite scene now must render offline, not raise an error.
     p=tests/'test_one_time_cache_v15.py'
@@ -313,6 +322,9 @@ def _check_sentinel(Image):
     # PC labels, lazy GIS startup, source coordinates and tiled relief.
     from android_optimize import apply as optimize_mobile
     optimize_mobile(ROOT)
+    patched=(ROOT/'main.py').read_text(encoding='utf-8')
+    assert "multiline=True,write_tab=False,input_filter=None" in patched
+    assert "input_type='text'" in patched
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
@@ -320,7 +332,7 @@ def _check_sentinel(Image):
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','mobile_coords.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
+    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
