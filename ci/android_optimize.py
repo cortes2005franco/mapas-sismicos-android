@@ -36,6 +36,28 @@ def apply(root):
         "  elif pop>120000:fontsize+=max(1,round(w/2160))\n"
         "  fontsize=max(10,min(40,fontsize))",
         "escala de fuentes locales")
+    # A real offline SQLite index is created from deduplicated GeoNames on CI.
+    # For each render read ONLY latitude-visible places; keep the original
+    # _cities implementation as an exact compatibility fallback in tests.
+    source = replace_once(source,
+        " for name,clat,clon,pop,country,admin1,feature in _cities():",
+        " for name,clat,clon,pop,country,admin1,feature in _cities_in_view(lat,lat_span):",
+        "consultar solo localidades visibles en la latitud")
+    source = replace_once(source,
+        "def _render_local_labels(draw,w,h,lat,lon,lat_span,span_km,pixel_geo):",
+        "def _cities_in_view(lat,lat_span):\n"
+        " import sqlite3\n"
+        " indexed=DATA/'cities'/'geonames_fast.sqlite3'\n"
+        " if indexed.is_file():\n"
+        "  con=sqlite3.connect('file:'+str(indexed)+'?mode=ro',uri=True)\n"
+        "  try:\n"
+        "   margin=lat_span*.55\n"
+        "   return con.execute('SELECT name,lat,lon,pop,country,admin1,feature FROM cities WHERE lat>=? AND lat<=? ORDER BY id',"
+        "(lat-margin,lat+margin)).fetchall()\n"
+        "  finally: con.close()\n"
+        " return _cities()\n\n"
+        "def _render_local_labels(draw,w,h,lat,lon,lat_span,span_km,pixel_geo):",
+        "índice geográfico exacto de GeoNames")
     engine.write_text(source, encoding="utf-8")
 
     country = root / "continental.py"
@@ -60,6 +82,20 @@ def apply(root):
 
     # Lazy imports: opening the Kivy interface should not parse millions
     # of GeoNames rows, import Shapely or pre-load the large engine.
+    # Map style names are constants. Importing map_styles at app start
+    # unintentionally imported PIL/ImageFilter and raster_map. Extract the
+    # real styles dict using AST, without guessing any existing labels.
+    import ast
+    tree=ast.parse((root/"map_styles.py").read_text(encoding="utf-8"))
+    matches=[item for item in tree.body if isinstance(item,ast.Assign)
+             and any(isinstance(t,ast.Name) and t.id=="STYLES" for t in item.targets)]
+    assert len(matches)==1,"Mapa de estilos original modificado"
+    styles=ast.literal_eval(matches[0].value)
+    assert len(styles)==4
+    (root/"mobile_style_names.py").write_text(
+        '"""Exactly the original 4 Android style labels, no PIL startup import."""\n'
+        +"STYLES = "+repr(styles)+"\n",encoding="utf-8")
+
     settings = root/"mobile_settings.py"
     source = settings.read_text(encoding="utf-8")
     source = replace_once(source,
@@ -72,6 +108,10 @@ def apply(root):
         "    ('Intercontinental (8500 km)',8500),\n"
         "    ('Mundial: todos los continentes',40000),",
         "agregar vista mundial de 360 grados")
+    source = replace_once(source,
+        "from map_styles import STYLES",
+        "from mobile_style_names import STYLES",
+        "evitar cargar Pillow para abrir la app")
     settings.write_text(source, encoding="utf-8")
     # Preserve all 10 original PC levels and make legacy regression explicitly
     # assert the NEW 11th level instead of rejecting the requested extension.
@@ -103,6 +143,10 @@ def apply(root):
 
     main = root/"main.py"
     source = main.read_text(encoding="utf-8")
+    source = replace_once(source,
+        "from map_styles import STYLES",
+        "from mobile_style_names import STYLES",
+        "arranque ágil de la UI sin Pillow")
     # Accept full pasted emergency bulletins, dates, descriptions and line breaks.
     # Parsing happens only when Generate is tapped; the raw text stays editable.
     source = replace_once(source,
@@ -213,7 +257,22 @@ def apply(root):
         "relieve mundial por ventanas")
     raster.write_text(source, encoding="utf-8")
 
+    coast = root/"coastline_mask.py"
+    source=coast.read_text(encoding="utf-8")
+    source=replace_once(source,
+        "def ocean_mask(data_dir, lat, lon, size, span_km):",
+        "def ocean_mask(data_dir, lat, lon, size, span_km):\n"
+        "    # Same official Natural Earth coastline at output resolution, but\n"
+        "    # without Shapely intersections and huge GeoJSON conversions.\n"
+        "    if span_km <= 4500:\n"
+        "        from android_fast_coast import ocean_mask_fast\n"
+        "        try: return ocean_mask_fast(data_dir,lat,lon,size,span_km)\n"
+        "        except (FileNotFoundError,ValueError): pass",
+        "costa rápida sin deformar polígonos")
+    coast.write_text(source,encoding="utf-8")
+
     for name in ("engine.py","mobile_coords.py","main.py","continental.py",
-                 "marine_labels.py","mobile_settings.py","raster_map.py"):
+                 "marine_labels.py","mobile_settings.py","mobile_style_names.py",
+                 "raster_map.py","coastline_mask.py"):
         py_compile.compile(str(root/name),doraise=True)
     print("OPTIMIZADO: inicio diferido, coordenadas PC idénticas, fuentes proporcionales, relieve por teselas.")
