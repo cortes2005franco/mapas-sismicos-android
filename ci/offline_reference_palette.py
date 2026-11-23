@@ -186,7 +186,7 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
     if style == "sentinel_2016":
         forest = Image.merge("RGB", (
             _scale(red, .76, 22), _scale(green, 1.16, 30),
-            _scale(blue, 1.05, 24)))
+            _scale(blue, .70, 20)))
         sand = Image.merge("RGB", (
             _scale(red, .69, 79), _scale(green, .68, 70),
             _scale(blue, .74, 60)))
@@ -196,7 +196,7 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
     else:
         forest = Image.merge("RGB", (
             _scale(red, .80, 24), _scale(green, 1.16, 30),
-            _scale(blue, 1.00, 28)))
+            _scale(blue, .74, 20)))
         sand = Image.merge("RGB", (
             _scale(red, .69, 83), _scale(green, .68, 75),
             _scale(blue, .74, 65)))
