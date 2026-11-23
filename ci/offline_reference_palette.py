@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from functools import lru_cache
 
 from PIL import Image, ImageChops, ImageEnhance
 
@@ -56,6 +57,12 @@ def atlas_ready(data_dir):
         return False
 
 
+@lru_cache(maxsize=4)
+def _manifest(folder):
+    """Read unchanged manifest once per app session, not for every PNG."""
+    return json.loads((Path(folder) / "manifest.json").read_text(encoding="utf-8"))
+
+
 def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
     """Use source-window georeferencing identical to raster_map.py.
 
@@ -64,7 +71,7 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
     and at the antimeridian source longitudes wrap while labels stay put.
     """
     folder = Path(folder)
-    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest = _manifest(str(folder))
     sw = int(manifest["width"])
     sh = int(manifest["height"])
     tile = int(manifest["tile_size"])
@@ -124,73 +131,126 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
                 if not path.is_file():
                     raise FileNotFoundError("Falta tesela mundial auténtica: " + path.name)
                 with Image.open(path) as src:
-                    # Only a single ~1800px tile is decoded at a time.
-                    part = src.crop((ix0 - col * tile, iy0 - row * tile,
-                                     ix1 - col * tile, iy1 - row * tile))
-                    part = part.convert("RGB").resize(
-                        (px1 - px0, py1 - py0), Image.Resampling.BICUBIC)
+                    # JPEG DCT-level draft reduces decoded pixel count by up
+                    # to 64x on distant views. Preserve original longitude
+                    # and latitude source coordinates when cropping.
+                    source_w, source_h = src.size
+                    dest_w, dest_h = px1 - px0, py1 - py0
+                    if min(ix1-ix0, iy1-iy0) > 2 * max(dest_w, dest_h):
+                        src.draft("RGB", (max(1, dest_w * 2),
+                                          max(1, dest_h * 2)))
+                    decoded_w, decoded_h = src.size
+                    sx = decoded_w / source_w
+                    sy = decoded_h / source_h
+                    box = (
+                        max(0, int((ix0-col*tile)*sx)),
+                        max(0, int((iy0-row*tile)*sy)),
+                        min(decoded_w, math.ceil((ix1-col*tile)*sx)),
+                        min(decoded_h, math.ceil((iy1-row*tile)*sy)),
+                    )
+                    if box[2]<=box[0] or box[3]<=box[1]:
+                        raise ValueError("Recorte geográfico inválido")
+                    part = src.crop(box).convert("RGB")
+                    part = part.resize((dest_w, dest_h),
+                                       Image.Resampling.BILINEAR)
                 out.paste(part, (px0, py0))
     return out
 
 
 def recolor_physical_map(base, water_mask, style, *, sea_source=None):
-    """Only recolor original pixels; never redraw terrain or labels."""
+    """Approximate muted Google Maps natural palette using REAL RGB imagery.
+
+    All color decisions operate on NASA source pixels, not fabricated biomes.
+    Blue Marble is older than the reference; matching its colors exactly
+    everywhere is not possible, but coordinates and original detail remain.
+    """
     if style not in STYLE_CODES:
         raise ValueError("Estilo de color desconocido")
     base = base.convert("RGB")
-    image = ImageEnhance.Color(base).enhance(
-        1.18 if style == "sentinel_2016" else 1.08)
-    image = ImageEnhance.Contrast(image).enhance(
-        1.08 if style == "sentinel_2016" else 1.035)
-    red, green, blue = image.split()
+    red, green, blue = base.split()
+
+    # Real satellite vegetation: green exceeds both red and blue.
     green_mask = ImageChops.multiply(
         ImageChops.subtract(green, red).point(
             [min(255, i * 10) for i in range(256)]),
         ImageChops.subtract(green, blue).point(
-            [min(255, i * 12) for i in range(256)]))
+            [min(255, i * 10) for i in range(256)]))
+    # Desert and semi-arid land: red >= green >= blue.
     dry_mask = ImageChops.multiply(
         ImageChops.subtract(red, green).point(
             [min(255, i * 12) for i in range(256)]),
         ImageChops.subtract(green, blue).point(
             [min(255, i * 12) for i in range(256)]))
+
     if style == "sentinel_2016":
         forest = Image.merge("RGB", (
-            _scale(red, .78, 2), _scale(green, 1.06, 5),
-            _scale(blue, .69, 2)))
+            _scale(red, .84, 26), _scale(green, 1.09, 31),
+            _scale(blue, .82, 27)))
         sand = Image.merge("RGB", (
-            _scale(red, .91, 2), _scale(green, .85, 2),
-            _scale(blue, .84, 3)))
+            _scale(red, .96, 52), _scale(green, 1.00, 53),
+            _scale(blue, 1.04, 52)))
+        neutral = Image.merge("RGB", (
+            _scale(red, 1.00, 13), _scale(green, 1.02, 12),
+            _scale(blue, 1.01, 12)))
     else:
         forest = Image.merge("RGB", (
-            _scale(red, .91, 5), _scale(green, 1.05, 7),
-            _scale(blue, .78, 5)))
+            _scale(red, .92, 29), _scale(green, 1.08, 33),
+            _scale(blue, .91, 30)))
         sand = Image.merge("RGB", (
-            _scale(red, .93, 4), _scale(green, .91, 3),
-            _scale(blue, .89, 4)))
-    land = Image.composite(forest, image, green_mask)
+            _scale(red, .93, 56), _scale(green, 1.00, 57),
+            _scale(blue, 1.03, 55)))
+        neutral = Image.merge("RGB", (
+            _scale(red, 1.00, 19), _scale(green, 1.02, 19),
+            _scale(blue, 1.02, 18)))
+    land = Image.composite(forest, neutral, green_mask)
     land = Image.composite(sand, land, dry_mask)
 
-    # Keep glacier and snow pixels neutral; never turn pure white to tan.
-    neutral = ImageChops.darker(ImageChops.darker(red, green), blue)
-    snow_mask = neutral.point([min(255, max(0, i - 215) * 10)
-                               for i in range(256)])
+    # White glaciers and salt flats remain white; distant cliffs retain
+    # real image texture instead of being flattened to an elevation class.
+    brightness_min = ImageChops.darker(ImageChops.darker(red, green), blue)
+    snow_mask = brightness_min.point([
+        min(255, max(0, value - 195) * 7) for value in range(256)
+    ])
     land = Image.composite(base, land, snow_mask)
 
-    # Natural Earth supplies bathymetry, not the artificial blue of a mask.
-    water = (sea_source if sea_source is not None else base).convert("RGB")
-    wr, wg, wb = water.split()
+    # Blue Marble includes some near-black lakes. Natural Earth supplies
+    # genuine geographic blue interior water, independently of ocean_mask.
+    physical = (sea_source if sea_source is not None else base).convert("RGB")
+    wr, wg, wb = physical.split()
     if style == "sentinel_2016":
         ocean = Image.merge("RGB", (
-            _scale(wr, .12, 2), _scale(wg, .25, 9),
-            _scale(wb, .80, 13)))
+            _scale(wr, .47, 16), _scale(wg, .54, 17),
+            _scale(wb, .66, 20)))
+        lake = Image.merge("RGB", (
+            _scale(wr, .28, 12), _scale(wg, .47, 22),
+            _scale(wb, .65, 17)))
     else:
         ocean = Image.merge("RGB", (
-            _scale(wr, .15, 3), _scale(wg, .34, 10),
-            _scale(wb, .88, 13)))
+            _scale(wr, .51, 18), _scale(wg, .60, 20),
+            _scale(wb, .70, 23)))
+        lake = Image.merge("RGB", (
+            _scale(wr, .33, 15), _scale(wg, .51, 22),
+            _scale(wb, .68, 20)))
+    # Physical-water detection is restricted to actual blue-looking Natural
+    # Earth pixels, not arbitrary dark satellite tones.
+    lake_mask = ImageChops.multiply(
+        ImageChops.subtract(wb, wg).point([
+            min(255, max(0, v - 7) * 15) for v in range(256)]),
+        ImageChops.subtract(wg, wr).point([
+            min(255, max(0, v - 9) * 13) for v in range(256)]))
+    land = Image.composite(lake, land, lake_mask)
     return Image.composite(ocean, land, water_mask.convert("L"))
 
 
 def offline_reference_background(data_dir, lat, lon, size, span_km, style):
+    # Bounded reusable background cache; never cache overlays/epicenter labels.
+    return _render_reference_cached(
+        str(Path(data_dir)), round(float(lat), 7), round(float(lon), 7),
+        tuple(size), round(float(span_km), 4), style).copy()
+
+
+@lru_cache(maxsize=2)
+def _render_reference_cached(data_dir, lat, lon, size, span_km, style):
     if style not in STYLE_CODES:
         raise ValueError("El estilo solicitado no es un estilo offline.")
     from raster_map import raster_background
