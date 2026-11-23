@@ -64,13 +64,30 @@ def apply(root):
     source = settings.read_text(encoding="utf-8")
     source = replace_once(source,
         "from engine import RESOLUTIONS, coordinates",
-        "from mobile_coords import coordinates\n"
+        "from mobile_coord_text import extract_report_coordinates as coordinates\n"
         "RESOLUTIONS=[(1080,1350),(2160,2700),(3240,4050)]",
         "configuración de la UI sin Shapely al iniciar")
     settings.write_text(source, encoding="utf-8")
 
     main = root/"main.py"
     source = main.read_text(encoding="utf-8")
+    # Accept full pasted emergency bulletins, dates, descriptions and line breaks.
+    # Parsing happens only when Generate is tapped; the raw text stays editable.
+    source = replace_once(source,
+        "label('Latitud y longitud del epicentro')",
+        "label('Coordenadas o reporte completo del sismo')",
+        "etiqueta de coordenadas libres")
+    source = replace_once(source,
+        "hint_text='Ej. -27.3667, -70.3333',multiline=False,write_tab=False,",
+        "hint_text='Pega coordenadas o texto completo',multiline=True,write_tab=False,input_filter=None,\\n"
+        "                              input_type='text',",
+        "texto libre y pegado completo")
+    source = replace_once(source,
+        "size_hint_y=None,height=dp(51),font_size=dp(17))",
+        "size_hint_y=None,height=dp(92),font_size=dp(17))",
+        "campo multilínea con espacio suficiente")
+    assert "multiline=True,write_tab=False,input_filter=None" in source
+
     source = replace_once(source,
         "        import engine, download_styles\n"
         "        engine.DATA=self.data_dir\n"
