@@ -73,6 +73,16 @@ def apply(root):
         "    ('Mundial: todos los continentes',40000),",
         "agregar vista mundial de 360 grados")
     settings.write_text(source, encoding="utf-8")
+    # Preserve all 10 original PC levels and make legacy regression explicitly
+    # assert the NEW 11th level instead of rejecting the requested extension.
+    legacy_test=root/"tests"/"test_android_port.py"
+    regression=legacy_test.read_text(encoding="utf-8")
+    regression=replace_once(
+        regression, "self.assertEqual(len(VISTAS),10)",
+        "self.assertEqual(len(VISTAS),11)\n"
+        "        self.assertEqual(VISTAS[-1],('Mundial: todos los continentes',40000))",
+        "original scales plus added world regression")
+    legacy_test.write_text(regression,encoding="utf-8")
 
     main = root/"main.py"
     source = main.read_text(encoding="utf-8")
