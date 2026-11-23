@@ -79,7 +79,7 @@ def apply(root):
         "etiqueta de coordenadas libres")
     source = replace_once(source,
         "hint_text='Ej. -27.3667, -70.3333',multiline=False,write_tab=False,",
-        "hint_text='Pega coordenadas o texto completo',multiline=True,write_tab=False,input_filter=None,\\n"
+        "hint_text='Pega coordenadas o texto completo',multiline=True,write_tab=False,input_filter=None,\n"
         "                              input_type='text',",
         "texto libre y pegado completo")
     source = replace_once(source,
