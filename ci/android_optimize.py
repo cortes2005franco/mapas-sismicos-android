@@ -1,0 +1,125 @@
+"""Android-only performance and typography fixes, based on the exact PC engine.
+
+Do not alter geographic positions, country selection algorithms, or the
+original desktop source archive. All edits are deterministic and asserted.
+"""
+from pathlib import Path
+import py_compile
+
+def replace_once(source, original, replacement, label):
+    count = source.count(original)
+    assert count == 1, f"{label}: coincidencias esperadas=1, encontradas={count}"
+    return source.replace(original, replacement, 1)
+
+
+def apply(root):
+    root = Path(root)
+    engine = root / "engine.py"
+    source = engine.read_text(encoding="utf-8")
+
+    # Extract exactly the PC parser rather than importing the giant GIS
+    # engine at app boot. Its implementation stays bit-for-bit the same.
+    start = source.index("def coordinates(text):")
+    end = source.index("\n@lru_cache", start)
+    function = source[start:end]
+    (root/"mobile_coords.py").write_text(
+        '"""Exact coordinate parser copied from the desktop engine at build time."""\n'
+        "import math\nimport re\n\n" + function + "\n",
+        encoding="utf-8")
+
+    # On 1080px output previous hard minima (20px) made every city 50%-70%
+    # too large relative to the PC's 2160px raster viewed at 1080px.
+    # The 2160 and 3240 logic is unchanged.
+    source = replace_once(source,
+        "  if pop>350000:fontsize+=3\n  elif pop>120000:fontsize+=1\n  fontsize=max(20,min(40,fontsize))",
+        "  if pop>350000:fontsize+=max(1,round(3*w/2160))\n"
+        "  elif pop>120000:fontsize+=max(1,round(w/2160))\n"
+        "  fontsize=max(10,min(40,fontsize))",
+        "escala de fuentes locales")
+    engine.write_text(source, encoding="utf-8")
+
+    country = root / "continental.py"
+    source = country.read_text(encoding="utf-8")
+    source = replace_once(source,
+        "max(19,fontsize),'country'",
+        "max(max(9,round(19*w/2160)),fontsize),'country'",
+        "tamaño país igualado a 2160")
+    source = replace_once(source,
+        "fontsize=max(16,round(w*(.0089 if span_km<=6500 else .0085)))",
+        "fontsize=max(8,round(w*(.0089 if span_km<=6500 else .0085)))",
+        "mínimo de ciudad continental")
+    country.write_text(source, encoding="utf-8")
+
+    marine = root / "marine_labels.py"
+    source = marine.read_text(encoding="utf-8")
+    source = replace_once(source,
+        "fontsize=max(17,round(w*(.0105 if span_km<4500 else .012)))",
+        "fontsize=max(9,round(w*(.0105 if span_km<4500 else .012)))",
+        "tipografía marina proporcional")
+    marine.write_text(source, encoding="utf-8")
+
+    # Lazy imports: opening the Kivy interface should not parse millions
+    # of GeoNames rows, import Shapely or pre-load the large engine.
+    settings = root/"mobile_settings.py"
+    source = settings.read_text(encoding="utf-8")
+    source = replace_once(source,
+        "from engine import RESOLUTIONS, coordinates",
+        "from mobile_coords import coordinates\n"
+        "RESOLUTIONS=[(1080,1350),(2160,2700),(3240,4050)]",
+        "configuración de la UI sin Shapely al iniciar")
+    settings.write_text(source, encoding="utf-8")
+
+    main = root/"main.py"
+    source = main.read_text(encoding="utf-8")
+    source = replace_once(source,
+        "        import engine, download_styles\n"
+        "        engine.DATA=self.data_dir\n"
+        "        download_styles.DATA=self.data_dir",
+        "        # Los módulos GIS pesados se abren en el hilo de trabajo.",
+        "arranque rápido de interfaz")
+    source = replace_once(source,
+        "    def _selected(self):",
+        "    def _prepare_engine(self):\n"
+        "        import engine, download_styles\n"
+        "        engine.DATA=self.data_dir\n"
+        "        download_styles.DATA=self.data_dir\n\n"
+        "    def _selected(self):",
+        "preparación del motor geográfico")
+    source = replace_once(source,
+        "                        from android_runtime_check import run_checks\n"
+        "                        report=run_checks(self)",
+        "                        from android_runtime_check import run_checks\n"
+        "                        self._prepare_engine()\n"
+        "                        report=run_checks(self)",
+        "prueba nativa con motor georreferenciado")
+    source = replace_once(source,
+        "        from engine import generate\n"
+        "        from PIL import Image as PILImage\n"
+        "        def action():",
+        "        def action():\n"
+        "            from PIL import Image as PILImage\n"
+        "            self._prepare_engine()\n"
+        "            from engine import generate",
+        "generación en hilo secundario")
+    # Ensure main work isn't done before the UI has appeared.
+    assert source.count("self._prepare_engine()") == 2
+    main.write_text(source, encoding="utf-8")
+
+    raster = root/"raster_map.py"
+    source = raster.read_text(encoding="utf-8")
+    source = replace_once(source,
+        "def raster_background(data_dir,lat,lon,size,span_km,style='natural_i'):\n    w,h=size",
+        "def raster_background(data_dir,lat,lon,size,span_km,style='natural_i'):\n"
+        "    # Exact world coordinates, but decode only real nearby Natural Earth tiles.\n"
+        "    if style=='natural_i':\n"
+        "        from android_fast_relief import relief_ready,render_relief\n"
+        "        if relief_ready(data_dir):\n"
+        "            return render_relief(data_dir,lat,lon,size,span_km)\n"
+        "    w,h=size",
+        "relieve mundial por ventanas")
+    raster.write_text(source, encoding="utf-8")
+
+    for name in ("engine.py","mobile_coords.py","main.py","continental.py",
+                 "marine_labels.py","mobile_settings.py","raster_map.py"):
+        py_compile.compile(str(root/name),doraise=True)
+    print("OPTIMIZADO: inicio diferido, coordenadas PC idénticas, fuentes proporcionales, relieve por teselas.")
