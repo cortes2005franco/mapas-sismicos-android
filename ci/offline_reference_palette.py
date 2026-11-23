@@ -187,8 +187,8 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
             _scale(red, .84, 26), _scale(green, 1.09, 31),
             _scale(blue, .82, 27)))
         sand = Image.merge("RGB", (
-            _scale(red, .96, 52), _scale(green, 1.00, 53),
-            _scale(blue, 1.04, 52)))
+            _scale(red, .69, 79), _scale(green, .68, 70),
+            _scale(blue, .74, 60)))
         neutral = Image.merge("RGB", (
             _scale(red, 1.00, 13), _scale(green, 1.02, 12),
             _scale(blue, 1.01, 12)))
@@ -197,8 +197,8 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
             _scale(red, .92, 29), _scale(green, 1.08, 33),
             _scale(blue, .91, 30)))
         sand = Image.merge("RGB", (
-            _scale(red, .93, 56), _scale(green, 1.00, 57),
-            _scale(blue, 1.03, 55)))
+            _scale(red, .69, 83), _scale(green, .68, 75),
+            _scale(blue, .74, 65)))
         neutral = Image.merge("RGB", (
             _scale(red, 1.00, 19), _scale(green, 1.02, 19),
             _scale(blue, 1.02, 18)))
