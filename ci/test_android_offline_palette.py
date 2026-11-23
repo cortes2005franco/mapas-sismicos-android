@@ -20,9 +20,26 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         self.assertEqual(out.size, (4, 1))
         green, sand, snow, sea = list(out.getdata())
         self.assertTrue(green[1] > green[0] > green[2], green)
-        self.assertTrue(175 < sand[0] < 235 and 120 < sand[1] < 185, sand)
+        # Beige must stay distinct from snow and retain perceptible variation.
+        self.assertTrue(220 < sand[0] < 240 and 195 < sand[1] < 215 and 170 < sand[2] < 190, sand)
         self.assertEqual(snow, (255, 255, 255))
-        self.assertTrue(sea[2] > 110 and sea[0] < 20 and sea[1] < 65, sea)
+        # Desaturated ocean reference: deep blue, without neon saturation.
+        self.assertTrue(70 < sea[0] < 95 and 105 < sea[1] < 130 and 145 < sea[2] < 175, sea)
+
+    def test_dark_forest_and_arid_hillshade_keep_detail(self):
+        # Samples represent real-world-like colors, never packaged imagery.
+        scene=Image.new('RGB',(4,1))
+        scene.putdata(((22,41,9),(35,64,21),(100,70,40),(170,130,100)))
+        sea=Image.new('L',scene.size,0)
+        vivid=recolor_physical_map(scene,sea,'sentinel_2016')
+        soft=recolor_physical_map(scene,sea,'sentinel_maps')
+        rainforest=vivid.getpixel((0,0))
+        arid=vivid.getpixel((2,0))
+        bright_arid=vivid.getpixel((3,0))
+        self.assertTrue(30 < rainforest[0] < 65 and 60 < rainforest[1] < 100, rainforest)
+        self.assertTrue(120 < arid[0] < 170 and arid[0] > arid[1] > arid[2], arid)
+        self.assertTrue(165 < bright_arid[0] < 215 and bright_arid[0] > arid[0], bright_arid)
+        self.assertNotEqual(vivid.tobytes(), soft.tobytes())
 
     def test_global_tiles_keep_peru_coordinates_and_cross_antimeridian(self):
         # Unit-test patterns are only test fixtures, never deployed map assets.
