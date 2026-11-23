@@ -57,8 +57,10 @@ _READY_DATA=set()
 def base_ready(data_dir):
     from offline_reference_palette import atlas_ready
     from android_fast_relief import relief_ready
+    from android_world_view import world_ready
     return (all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
-            and atlas_ready(data_dir) and relief_ready(data_dir))
+            and atlas_ready(data_dir) and relief_ready(data_dir)
+            and world_ready(data_dir))
 
 def ensure_cartography(data_dir,status=None):
     """Install offline atlas lazily and safely; use online original sources as fallback."""
@@ -76,10 +78,10 @@ def ensure_cartography(data_dir,status=None):
             entries=[x for x in archive.infolist() if not x.is_dir()]
             if not entries or sum(x.file_size for x in entries)>2_000_000_000:
                 raise ValueError('La cartografía incorporada es inválida.')
-            suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt'}
+            suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt','.png'}
             for index, entry in enumerate(entries,1):
                 parts=Path(entry.filename).parts
-                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast')
+                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast','world')
                     or Path(parts[1]).name!=parts[1]
                     or Path(parts[1]).suffix.lower() not in (suffixes | {'.json'})):
                     raise ValueError('Archivo inesperado en el atlas: '+entry.filename)
@@ -111,7 +113,7 @@ def ensure_cartography(data_dir,status=None):
     s=p.read_text(encoding='utf-8')
     s=replace(s,
         "    record('png_completo_1080', lambda: _check_map(engine, Image))",
-        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))\n    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())",
+        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))\n    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())\n    record('mapa_mundial_real', lambda: _check_world(app, Image))",
         'smoke cartografía real')
     s += '''
 
@@ -124,6 +126,8 @@ def _check_atlas(app,engine,Image):
     assert atlas_ready(app.data_dir), 'Faltan 72 teselas NASA Blue Marble verdaderas'
     from android_fast_relief import relief_ready
     assert relief_ready(app.data_dir), 'Faltan teselas Natural Earth aceleradas'
+    from android_world_view import world_ready
+    assert world_ready(app.data_dir), 'Falta atlas mundial 360 grados con países y océanos'
     fontdir=Path(__file__).resolve().parent/'assets'
     assert (fontdir/'DejaVuSans-Bold.ttf').is_file(), 'Falta fuente local de ciudades'
     assert (fontdir/'DejaVuSans.ttf').is_file(), 'Falta fuente local de océanos'
@@ -159,6 +163,25 @@ def _check_sentinel(Image):
         assert cached_satellite(directory,-27.36,-70.33,(120,150),450).size==(120,150)
 '''
     s += """
+def _check_world(app,Image):
+    from android_world_view import render,world_ready,world_xy,CONTINENTS
+    assert world_ready(app.data_dir), 'Falta mapa completo geográfico mundial real'
+    assert len(CONTINENTS)==7
+    width,height=1080,1350
+    panel_top=(height-width//2)//2
+    assert tuple(round(v) for v in world_xy(-33.4,-70.6,(0,panel_top,width,width//2))) == (328,775)
+    for style in ('natural_i','colorido','sentinel_2016','sentinel_maps'):
+        target=Path(app.user_data_dir)/('mundo_'+style+'.png')
+        try:
+            render(app.data_dir,-33.4,-70.6,(1080,1350),style,target)
+            with Image.open(target) as im:
+                assert im.size==(1080,1350)
+                assert im.getbbox() is not None
+                px=im.getpixel((328,775))
+                assert px[0] >= px[1], 'Epicentro no marcado en la posición exacta'
+        finally:
+            target.unlink(missing_ok=True)
+
 def _check_report_coordinates():
     from mobile_coord_text import extract_report_coordinates
     report = "M 5.3, hora 2026/11/23 02:35:31 UTC. Lat: -17.75, Lon: -69.71, Prof 118 km"
@@ -187,6 +210,7 @@ def _check_report_coordinates():
     shutil.copyfile('ci/offline_reference_palette.py', ROOT/'offline_reference_palette.py')
     shutil.copyfile('ci/android_fast_relief.py', ROOT/'android_fast_relief.py')
     shutil.copyfile('ci/android_coord_text.py', ROOT/'mobile_coord_text.py')
+    shutil.copyfile('ci/android_world_view.py', ROOT/'android_world_view.py')
     # Bundle the same redistributable DejaVu Bold used on Linux Mint.
     # Android's system font paths vary and can silently fall back to 8px text.
     font=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')
@@ -230,6 +254,7 @@ def _check_report_coordinates():
     tests.mkdir(parents=True, exist_ok=True)
     shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
     shutil.copyfile('ci/test_android_coord_text.py',tests/'test_android_coord_text.py')
+    shutil.copyfile('ci/test_android_world_view.py',tests/'test_android_world_view.py')
     # Preserve existing regression intent while updating obsolete assertions:
     # a missing satellite scene now must render offline, not raise an error.
     p=tests/'test_one_time_cache_v15.py'
@@ -331,7 +356,7 @@ def _check_report_coordinates():
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
+    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_world_view.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_world_view.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
@@ -351,6 +376,10 @@ def bundle():
     nasa_dir=ROOT/'satellite_world'
     bundle_nasa_world(nasa_dir)
     assert atlas_ready(ROOT), 'Falta cartografía NASA auténtica mundial'
+    from android_world_assets import build_world_assets
+    from android_world_view import world_ready
+    world_dir=build_world_assets(folder, ROOT)
+    assert world_ready(ROOT), 'Atlas mundial 360 grados no generado correctamente'
     count=0
     with ZipFile(ARCHIVE,'w',ZIP_DEFLATED,compresslevel=3,allowZip64=True) as atlas:
         for key in NEEDED:
@@ -368,17 +397,26 @@ def bundle():
                 atlas.write(file,f'relief_fast/{file.name}',
                             compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
                 count+=1
+        for file in sorted(world_dir.iterdir()):
+            if file.is_file() and file.suffix.lower() in ('.jpg','.png','.json'):
+                atlas.write(file,f'world/{file.name}',
+                            compress_type=(ZIP_STORED if file.suffix.lower() in ('.jpg','.png') else ZIP_DEFLATED))
+                count+=1
     with ZipFile(ARCHIVE) as check:
-        assert count>=15+2*(72+1),'Atlas completo: capas geográficas, NASA y Natural Earth acelerados'
+        assert count>=15+2*(72+1)+6,'Atlas completo: capas reales, NASA, Natural Earth y mapa mundial'
         assert all(any(x.startswith(key+'/') for x in check.namelist()) for key in NEEDED)
         assert 'satellite_world/manifest.json' in check.namelist()
         assert len([n for n in check.namelist() if n.startswith('satellite_world/bmng_200406_r') and n.endswith('.jpg')])==72
         assert len([n for n in check.namelist() if n.startswith('relief_fast/ne_relief_r') and n.endswith('.jpg')])==72
         assert 'relief_fast/manifest.json' in check.namelist()
+        assert 'world/world_metadata.json' in check.namelist()
+        assert 'world/world_borders.png' in check.namelist()
+        assert len([n for n in check.namelist() if n.startswith('world/world_') and n.endswith('.jpg')])==4
     assert 'json,zip' in (ROOT/'buildozer.spec').read_text(encoding='utf-8')
     print('Cartografía original incluida:',count,'archivos;',round(ARCHIVE.stat().st_size/1048576,1),'MiB')
     shutil.rmtree(folder)
     shutil.rmtree(nasa_dir)
+    shutil.rmtree(world_dir)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
