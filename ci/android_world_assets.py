@@ -15,7 +15,7 @@ from offline_reference_palette import recolor_physical_map
 
 W,H=2160,1080
 SHAPE_VERSION=1
-STYLES=("natural_i","natural_ii","sentinel_2016","sentinel_maps")
+STYLES=("natural_i","colorido","sentinel_2016","sentinel_maps")
 
 def xy(lon,lat):
     return ((lon+180)/360*W, (90-lat)/180*H)
@@ -101,7 +101,7 @@ def build_world_assets(data_dir,app_root):
     countries,water,borders=_country_data(data_dir/"country_areas")
     bases={
         "natural_i":physical,
-        "natural_ii":ImageEnhance.Contrast(ImageEnhance.Color(physical).enhance(1.08)).enhance(1.09),
+        "colorido":ImageEnhance.Contrast(ImageEnhance.Color(physical).enhance(1.08)).enhance(1.09),
         "sentinel_2016":recolor_physical_map(natural,water,"sentinel_2016",
                                              sea_source=physical),
         "sentinel_maps":recolor_physical_map(natural,water,"sentinel_maps",
