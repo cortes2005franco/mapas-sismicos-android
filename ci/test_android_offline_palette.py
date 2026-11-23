@@ -24,7 +24,19 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         self.assertTrue(220 < sand[0] < 240 and 195 < sand[1] < 215 and 170 < sand[2] < 190, sand)
         self.assertEqual(snow, (255, 255, 255))
         # Desaturated ocean reference: deep blue, without neon saturation.
-        self.assertTrue(70 < sea[0] < 95 and 105 < sea[1] < 130 and 145 < sea[2] < 175, sea)
+        self.assertTrue(12 < sea[0] < 38 and 35 < sea[1] < 65 and 105 < sea[2] < 145, sea)
+
+    def test_deep_ocean_matches_user_reference_and_preserves_bathymetry(self):
+        # Full-map reference from the PC: ocean around RGB(23,49,126).
+        base = Image.new('RGB', (2,1), (99,70,46))
+        sea = Image.new('RGB', (2,1))
+        sea.putdata([(134,196,223),(143,205,231)])
+        mask = Image.new('L',(2,1),255)
+        out=recolor_physical_map(base,mask,'sentinel_2016',sea_source=sea)
+        red,green,blue=out.getpixel((0,0))
+        self.assertTrue(abs(red-23)<=5 and abs(green-49)<=5 and abs(blue-126)<=8,
+                        (red,green,blue))
+        self.assertNotEqual(out.getpixel((0,0)),out.getpixel((1,0)))
 
     def test_dark_forest_and_arid_hillshade_keep_detail(self):
         # Samples represent real-world-like colors, never packaged imagery.
