@@ -8,6 +8,9 @@ on:
       - ci/android_assets.py
       - ci/android_optimize.py
       - ci/android_coord_text.py
+      - ci/android_world_view.py
+      - ci/android_world_assets.py
+      - ci/test_android_world_view.py
       - ci/test_android_coord_text.py
       - ci/offline_reference_palette.py
       - ci/nasa_world_bundle.py
@@ -269,7 +272,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Instalar dependencia de empaquetado NASA
-        run: python -m pip install "Pillow>=10,<13"
+        run: python -m pip install "Pillow>=10,<13" pyshp shapely
       - name: Preparar atlas mundial real para instalar sin internet
         shell: bash
         run: |
