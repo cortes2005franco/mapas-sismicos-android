@@ -60,7 +60,8 @@ def base_ready(data_dir):
     from android_world_view import world_ready
     return (all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
             and atlas_ready(data_dir) and relief_ready(data_dir)
-            and world_ready(data_dir))
+            and world_ready(data_dir)
+            and (Path(data_dir)/'cities'/'geonames_fast.sqlite3').is_file())
 
 def ensure_cartography(data_dir,status=None):
     """Install offline atlas lazily and safely; use online original sources as fallback."""
@@ -78,7 +79,7 @@ def ensure_cartography(data_dir,status=None):
             entries=[x for x in archive.infolist() if not x.is_dir()]
             if not entries or sum(x.file_size for x in entries)>2_000_000_000:
                 raise ValueError('La cartografía incorporada es inválida.')
-            suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt','.png'}
+            suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt','.png','.sqlite3'}
             for index, entry in enumerate(entries,1):
                 parts=Path(entry.filename).parts
                 if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast','world')
@@ -113,7 +114,8 @@ def ensure_cartography(data_dir,status=None):
     s=p.read_text(encoding='utf-8')
     s=replace(s,
         "    record('png_completo_1080', lambda: _check_map(engine, Image))",
-        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))\n    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())\n    record('mapa_mundial_real', lambda: _check_world(app, Image))",
+        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))\n    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())\n    record('mapa_mundial_real', lambda: _check_world(app, Image))
+    record('coastline_natural_earth_rapida', lambda: _check_fast_coast(app))",
         'smoke cartografía real')
     s += '''
 
@@ -128,6 +130,11 @@ def _check_atlas(app,engine,Image):
     assert relief_ready(app.data_dir), 'Faltan teselas Natural Earth aceleradas'
     from android_world_view import world_ready
     assert world_ready(app.data_dir), 'Falta atlas mundial 360 grados con países y océanos'
+    import sqlite3
+    db=app.data_dir/'cities'/'geonames_fast.sqlite3'
+    assert db.is_file(), 'Índice real de ciudades no instalado'
+    with sqlite3.connect(str(db)) as con:
+        assert con.execute('SELECT COUNT(*) FROM cities').fetchone()[0]>=30000
     fontdir=Path(__file__).resolve().parent/'assets'
     assert (fontdir/'DejaVuSans-Bold.ttf').is_file(), 'Falta fuente local de ciudades'
     assert (fontdir/'DejaVuSans.ttf').is_file(), 'Falta fuente local de océanos'
@@ -173,6 +180,15 @@ def _check_sentinel(Image):
         "        or len(mobile_settings.RES_TEXT)!=3",
         'prueba Android nativa: 10 escalas originales y vista mundial')
     s += """
+def _check_fast_coast(app):
+    from android_fast_coast import ocean_mask_fast
+    from PIL import Image
+    # Each sample uses the real bundled Natural Earth 1:10m coastline.
+    for lat,lon in ((-27.36,-70.33),(-33.45,-70.67),(36.59,-121.22)):
+        sea=ocean_mask_fast(app.data_dir,lat,lon,(240,300),450)
+        assert sea.mode=='L' and sea.size==(240,300)
+        assert sea.getextrema()[0]<150 and sea.getextrema()[1]>150, 'Costas no representadas'
+
 def _check_world(app,Image):
     from android_world_view import render,world_ready,world_xy,CONTINENTS
     assert world_ready(app.data_dir), 'Falta mapa completo geográfico mundial real'
@@ -221,6 +237,7 @@ def _check_report_coordinates():
     shutil.copyfile('ci/android_fast_relief.py', ROOT/'android_fast_relief.py')
     shutil.copyfile('ci/android_coord_text.py', ROOT/'mobile_coord_text.py')
     shutil.copyfile('ci/android_world_view.py', ROOT/'android_world_view.py')
+    shutil.copyfile('ci/android_fast_coast.py', ROOT/'android_fast_coast.py')
     # Bundle the same redistributable DejaVu Bold used on Linux Mint.
     # Android's system font paths vary and can silently fall back to 8px text.
     font=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')
@@ -366,7 +383,7 @@ def _check_report_coordinates():
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_world_view.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_world_view.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
+    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_world_view.py','android_fast_coast.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_world_view.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
@@ -381,6 +398,8 @@ def bundle():
     from nasa_world_bundle import bundle_nasa_world
     from offline_reference_palette import atlas_ready
     from android_fast_relief import prepare_relief, relief_ready
+    from android_city_index import build_index
+    build_index(folder,ROOT)
     prepare_relief(folder)
     assert relief_ready(folder), 'No se pudo preparar relieve Natural Earth real'
     nasa_dir=ROOT/'satellite_world'
@@ -394,7 +413,7 @@ def bundle():
     with ZipFile(ARCHIVE,'w',ZIP_DEFLATED,compresslevel=3,allowZip64=True) as atlas:
         for key in NEEDED:
             for file in sorted((folder/key).iterdir()):
-                if file.is_file() and file.suffix.lower() in ('.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt'):
+                if file.is_file() and file.suffix.lower() in ('.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt','.sqlite3'):
                     atlas.write(file,f'{key}/{file.name}')
                     count+=1
         for file in sorted(nasa_dir.iterdir()):
@@ -418,6 +437,7 @@ def bundle():
         assert 'satellite_world/manifest.json' in check.namelist()
         assert len([n for n in check.namelist() if n.startswith('satellite_world/bmng_200406_r') and n.endswith('.jpg')])==72
         assert len([n for n in check.namelist() if n.startswith('relief_fast/ne_relief_r') and n.endswith('.jpg')])==72
+        assert 'cities/geonames_fast.sqlite3' in check.namelist()
         assert 'relief_fast/manifest.json' in check.namelist()
         assert 'world/world_metadata.json' in check.namelist()
         assert 'world/world_borders.png' in check.namelist()
