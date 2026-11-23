@@ -111,8 +111,7 @@ def ensure_cartography(data_dir,status=None):
     s=p.read_text(encoding='utf-8')
     s=replace(s,
         "    record('png_completo_1080', lambda: _check_map(engine, Image))",
-        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))
-    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())",
+        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))\n    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())",
         'smoke cartografía real')
     s += '''
 
