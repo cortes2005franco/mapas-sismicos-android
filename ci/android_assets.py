@@ -4,7 +4,7 @@ import py_compile
 import shutil
 import sys
 from pathlib import Path
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 ROOT=Path('mapas_sismicos_android_ci_v36')
 NEEDED=('land','countries','country_areas','lakes','marine','cities','relief')
@@ -19,7 +19,7 @@ def patch():
     s=p.read_text(encoding='utf-8')
     s=replace(s,
         "            if smoke:\n                def run():",
-        "            if not smoke:\n                from mobile_data import ensure_cartography\n                self._run(lambda: (ensure_cartography(self.data_dir,self._status),\n                                   self._status('Cartografía offline instalada. Ya puedes generar mapas.')))\n            if smoke:\n                def run():",
+        "            if not smoke:\n                from mobile_data import base_ready, ensure_cartography\n                if base_ready(self.data_dir):\n                    self._status('Cartografía offline lista. Genera tu mapa.')\n                else:\n                    self._run(lambda: (ensure_cartography(self.data_dir,self._status),\n                                       self._status('Cartografía offline instalada. Ya puedes generar mapas.')))\n            if smoke:\n                def run():",
         'instalación automática')
     s=replace(s,
         "        self.download_button=button('Descargar / actualizar cartografía',self.download_base)\n"
@@ -33,6 +33,10 @@ def patch():
         "        self.status=Label(text='Instala la cartografía una vez antes de generar.',font_size=dp(13),",
         "        self.status=Label(text='Atlas mundial offline incluido con la aplicación.',font_size=dp(13),",
         'estado inicial sin solicitud de descarga')
+    s=replace(s,
+        "        self.res=Spinner(text='2160 × 2700',values=RES_TEXT,size_hint_y=None,height=dp(49))",
+        "        self.res=Spinner(text=('1080 × 1350' if '1080 × 1350' in RES_TEXT else RES_TEXT[0]),values=RES_TEXT,size_hint_y=None,height=dp(49))",
+        'salida predeterminada 1080 para acelerar; 2160 sigue disponible')
     s=replace(s,
         "        def action():\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
         "        def action():\n            from mobile_data import ensure_cartography\n            ensure_cartography(self.data_dir,self._status)\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
@@ -48,6 +52,7 @@ def patch():
 
 # Natural Earth and GeoNames packaged with APK (source data, not mock images).
 REQUIRED_BASE_LAYERS=('land','countries','country_areas','lakes','marine','cities','relief')
+_READY_DATA=set()
 
 def base_ready(data_dir):
     from offline_reference_palette import atlas_ready
@@ -57,7 +62,11 @@ def base_ready(data_dir):
 def ensure_cartography(data_dir,status=None):
     """Install offline atlas lazily and safely; use online original sources as fallback."""
     dest=Path(data_dir)
-    if base_ready(dest): return dest
+    key=str(dest.resolve())
+    if key in _READY_DATA: return dest
+    if base_ready(dest):
+        _READY_DATA.add(key)
+        return dest
     dest.mkdir(parents=True,exist_ok=True)
     bundled=Path(__file__).resolve().parent/'cartografia_base.zip'
     if bundled.is_file():
@@ -89,6 +98,7 @@ def ensure_cartography(data_dir,status=None):
                 if status and index%8==0:
                     status(f'Instalando mapas offline: {index}/{len(entries)} archivos')
         if base_ready(dest):
+            _READY_DATA.add(key)
             if status: status('Cartografía mundial instalada para usar sin internet.')
             return dest
     raise RuntimeError('La cartografía offline incluida está ausente o incompleta. '
@@ -328,7 +338,8 @@ def bundle():
                     count+=1
         for file in sorted(nasa_dir.iterdir()):
             if file.is_file() and file.suffix.lower() in ('.jpg','.json'):
-                atlas.write(file,f'satellite_world/{file.name}')
+                atlas.write(file,f'satellite_world/{file.name}',
+                            compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
                 count+=1
     with ZipFile(ARCHIVE) as check:
         assert count>=15+72+1,'Atlas completo: capas geográficas y 72 teselas NASA'
