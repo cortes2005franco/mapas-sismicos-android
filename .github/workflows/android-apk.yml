@@ -10,6 +10,9 @@ on:
       - ci/android_coord_text.py
       - ci/android_world_view.py
       - ci/android_world_assets.py
+      - ci/android_fast_coast.py
+      - ci/android_city_index.py
+      - ci/test_android_performance.py
       - ci/test_android_world_view.py
       - ci/test_android_coord_text.py
       - ci/offline_reference_palette.py
