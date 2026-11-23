@@ -162,6 +162,16 @@ def _check_sentinel(Image):
         mosaic.save(target)
         assert cached_satellite(directory,-27.36,-70.33,(120,150),450).size==(120,150)
 '''
+    # Keep native Android 10/14 coordinate and style checks strict,
+    # but include the new 11th worldwide level without losing the ten
+    # original desktop distances.
+    s=replace(s,
+        "or len(mobile_settings.VISTAS)!=10 or len(mobile_settings.RES_TEXT)!=3",
+        "or len(mobile_settings.VISTAS)!=11\n"
+        "        or [x[1] for x in mobile_settings.VISTAS[:10]] != [250,450,900,1200,1600,2200,2800,3500,6000,8500]\n"
+        "        or mobile_settings.VISTAS[-1] != ('Mundial: todos los continentes',40000)\n"
+        "        or len(mobile_settings.RES_TEXT)!=3",
+        'prueba Android nativa: 10 escalas originales y vista mundial')
     s += """
 def _check_world(app,Image):
     from android_world_view import render,world_ready,world_xy,CONTINENTS
