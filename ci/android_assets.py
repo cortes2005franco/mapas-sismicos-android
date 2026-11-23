@@ -56,8 +56,9 @@ _READY_DATA=set()
 
 def base_ready(data_dir):
     from offline_reference_palette import atlas_ready
+    from android_fast_relief import relief_ready
     return (all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
-            and atlas_ready(data_dir))
+            and atlas_ready(data_dir) and relief_ready(data_dir))
 
 def ensure_cartography(data_dir,status=None):
     """Install offline atlas lazily and safely; use online original sources as fallback."""
@@ -78,7 +79,7 @@ def ensure_cartography(data_dir,status=None):
             suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt'}
             for index, entry in enumerate(entries,1):
                 parts=Path(entry.filename).parts
-                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world')
+                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast')
                     or Path(parts[1]).name!=parts[1]
                     or Path(parts[1]).suffix.lower() not in (suffixes | {'.json'})):
                     raise ValueError('Archivo inesperado en el atlas: '+entry.filename)
@@ -121,6 +122,8 @@ def _check_atlas(app,engine,Image):
     ensure_cartography(app.data_dir)
     assert base_ready(app.data_dir), 'Faltan capas originales Natural Earth/GeoNames'
     assert atlas_ready(app.data_dir), 'Faltan 72 teselas NASA Blue Marble verdaderas'
+    from android_fast_relief import relief_ready
+    assert relief_ready(app.data_dir), 'Faltan teselas Natural Earth aceleradas'
     fontdir=Path(__file__).resolve().parent/'assets'
     assert (fontdir/'DejaVuSans-Bold.ttf').is_file(), 'Falta fuente local de ciudades'
     assert (fontdir/'DejaVuSans.ttf').is_file(), 'Falta fuente local de océanos'
@@ -176,6 +179,7 @@ def _check_sentinel(Image):
     p.write_text(s,encoding='utf-8')
 
     shutil.copyfile('ci/offline_reference_palette.py', ROOT/'offline_reference_palette.py')
+    shutil.copyfile('ci/android_fast_relief.py', ROOT/'android_fast_relief.py')
     # Bundle the same redistributable DejaVu Bold used on Linux Mint.
     # Android's system font paths vary and can silently fall back to 8px text.
     font=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')
@@ -306,13 +310,17 @@ def _check_sentinel(Image):
         'crédito de fuente mundial real')
     p.write_text(s,encoding='utf-8')
 
+    # PC labels, lazy GIS startup, source coordinates and tiled relief.
+    from android_optimize import apply as optimize_mobile
+    optimize_mobile(ROOT)
+
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
     s=replace(s,'version = 0.2.0','version = 0.3.0','version APK')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
+    for item in ('main.py','mobile_data.py','mobile_coords.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
@@ -326,6 +334,9 @@ def bundle():
             raise RuntimeError('Falta capa geográfica: '+key)
     from nasa_world_bundle import bundle_nasa_world
     from offline_reference_palette import atlas_ready
+    from android_fast_relief import prepare_relief, relief_ready
+    prepare_relief(folder)
+    assert relief_ready(folder), 'No se pudo preparar relieve Natural Earth real'
     nasa_dir=ROOT/'satellite_world'
     bundle_nasa_world(nasa_dir)
     assert atlas_ready(ROOT), 'Falta cartografía NASA auténtica mundial'
@@ -341,11 +352,18 @@ def bundle():
                 atlas.write(file,f'satellite_world/{file.name}',
                             compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
                 count+=1
+        for file in sorted((folder/'relief_fast').iterdir()):
+            if file.is_file() and file.suffix.lower() in ('.jpg','.json'):
+                atlas.write(file,f'relief_fast/{file.name}',
+                            compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
+                count+=1
     with ZipFile(ARCHIVE) as check:
-        assert count>=15+72+1,'Atlas completo: capas geográficas y 72 teselas NASA'
+        assert count>=15+2*(72+1),'Atlas completo: capas geográficas, NASA y Natural Earth acelerados'
         assert all(any(x.startswith(key+'/') for x in check.namelist()) for key in NEEDED)
         assert 'satellite_world/manifest.json' in check.namelist()
         assert len([n for n in check.namelist() if n.startswith('satellite_world/bmng_200406_r') and n.endswith('.jpg')])==72
+        assert len([n for n in check.namelist() if n.startswith('relief_fast/ne_relief_r') and n.endswith('.jpg')])==72
+        assert 'relief_fast/manifest.json' in check.namelist()
     assert 'json,zip' in (ROOT/'buildozer.spec').read_text(encoding='utf-8')
     print('Cartografía original incluida:',count,'archivos;',round(ARCHIVE.stat().st_size/1048576,1),'MiB')
     shutil.rmtree(folder)
