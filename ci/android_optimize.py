@@ -238,6 +238,38 @@ def apply(root):
         "                self._preview_for_path=Path(path)",
         "reusar vista previa")
 
+    # Time each actual Android request. Display the result to the user
+    # rather than claiming an unmeasured speedup on physical hardware.
+    source = replace_once(source,
+        "from threading import Thread",
+        "from threading import Thread\nfrom time import perf_counter",
+        "temporizador de arranque y dibujo")
+    source = replace_once(source,
+        "        def action():\n            from PIL import Image as PILImage",
+        "        def action():\n            started=perf_counter()\n            from PIL import Image as PILImage",
+        "inicio del cronómetro al tocar Generar")
+    source = replace_once(source,
+        "            request_key=(lat,lon,span,tuple(res),style)",
+        "            prepared=perf_counter()\n"
+        "            request_key=(lat,lon,span,tuple(res),style)",
+        "diferenciar carga del motor")
+    source = replace_once(source,
+        "            # Vista previa liviana: no cargar toda la imagen HD en la GPU móvil.",
+        "            drawn=perf_counter()\n"
+        "            # Vista previa liviana: no cargar toda la imagen HD en la GPU móvil.",
+        "diferenciar dibujo de mapa")
+    source = replace_once(source,
+        "            self.last_path=Path(path)\n            def show(dt):",
+        "            self.last_path=Path(path)\n"
+        "            finished=perf_counter()\n"
+        "            print(f'MAPAS_PERF apertura_motor={prepared-started:.3f}s; render={drawn-prepared:.3f}s; miniatura={finished-drawn:.3f}s; total={finished-started:.3f}s',flush=True)\n"
+        "            def show(dt):",
+        "cronómetro de generación completa")
+    source = replace_once(source,
+        "                self.status.text=f'PNG generado: {res[0]} × {res[1]}. Guárdalo en Galería para usarlo fuera de la app.'",
+        "                self.status.text=f'PNG {res[0]} × {res[1]} generado en {finished-started:.1f} s (preparación {prepared-started:.1f}; dibujo {drawn-prepared:.1f}; vista previa {finished-drawn:.1f}).'",
+        "tiempo real en pantalla")
+
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 2
     assert "if span==40000:" in source
