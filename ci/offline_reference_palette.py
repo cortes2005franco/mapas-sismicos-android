@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 from functools import lru_cache
 
-from PIL import Image, ImageChops, ImageEnhance
+from PIL import Image, ImageChops, ImageEnhance, ImageDraw
 
 COLS = 12
 ROWS = 6
@@ -158,7 +158,54 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
     return out
 
 
-def recolor_physical_map(base, water_mask, style, *, sea_source=None):
+def _tone_down_historical_andes_snow(land, base, lat, lon, size, span_km):
+    """Visual warm-rock tone for historic snow in the central Chilean Andes.
+
+    NASA BMNG is dated June 2004. This is an artistic style correction, NOT
+    an observation of current snow cover. Restrict it geographically so
+    Antarctic ice, genuine glaciers and snowy regions elsewhere are unchanged.
+    """
+    if lat is None or lon is None or span_km is None:
+        return land
+    width, height = size
+    lat_span = span_km / 111.195
+    lon_span = min(359.8, lat_span*width/height /
+                   max(.08, math.cos(math.radians(lat))))
+    north = lat + lat_span/2
+    west = lon - lon_span/2
+    # Only northern/central Andes in Chile/Argentina: not worldwide.
+    west_bound,east_bound=-72.8,-66.5
+    south_bound,north_bound=-35.8,-28.0
+    if (north < south_bound or north-lat_span > north_bound
+        or west > east_bound or west+lon_span < west_bound):
+        return land
+    x0=max(0,round((west_bound-west)*width/lon_span))
+    x1=min(width,round((east_bound-west)*width/lon_span))
+    y0=max(0,round((north-north_bound)*height/lat_span))
+    y1=min(height,round((north-south_bound)*height/lat_span))
+    if x1<=x0 or y1<=y0:
+        return land
+    area=(x0,y0,x1,y1)
+    fragment=base.crop(area).convert("RGB")
+    r,g,b=fragment.split()
+    low=ImageChops.darker(ImageChops.darker(r,g),b)
+    high=ImageChops.lighter(ImageChops.lighter(r,g),b)
+    bright=low.point([min(220,max(0,(v-185)*5)) for v in range(256)])
+    neutral=ImageChops.subtract(high,low).point([
+        max(0,255-max(0,v-22)*13) for v in range(256)])
+    mask=ImageChops.multiply(bright,neutral)
+    if mask.getbbox() is None:
+        return land
+    # Use the original high-frequency terrain shading instead of a flat patch.
+    rock=Image.merge("RGB",(
+        _scale(r,.48,60),_scale(g,.43,54),_scale(b,.40,48)))
+    result=land.copy()
+    region=Image.composite(rock,result.crop(area),mask)
+    result.paste(region,area)
+    return result
+
+
+def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None):
     """Approximate muted Google Maps natural palette using REAL RGB imagery.
 
     All color decisions operate on NASA source pixels, not fabricated biomes.
@@ -213,6 +260,8 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None):
         min(255, max(0, value - 195) * 7) for value in range(256)
     ])
     land = Image.composite(base, land, snow_mask)
+    if view is not None:
+        land=_tone_down_historical_andes_snow(land,base,*view)
 
     # Blue Marble includes some near-black lakes. Natural Earth supplies
     # genuine geographic blue interior water, independently of ocean_mask.
@@ -268,4 +317,4 @@ def _render_reference_cached(data_dir, lat, lon, size, span_km, style):
         # Legacy installations/tests retain a real Natural Earth fallback.
         natural_color = physical
     return recolor_physical_map(natural_color, sea_mask, style,
-                                sea_source=physical)
+                                sea_source=physical,view=(lat,lon,size,span_km))
