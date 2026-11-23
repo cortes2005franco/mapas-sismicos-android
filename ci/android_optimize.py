@@ -82,6 +82,12 @@ def apply(root):
         "self.assertEqual(len(VISTAS),11)\n"
         "        self.assertEqual(VISTAS[-1],('Mundial: todos los continentes',40000))",
         "original scales plus added world regression")
+    # The original ten scale values must remain exactly unchanged.
+    regression=replace_once(
+        regression,
+        "self.assertEqual([x[1] for x in VISTAS],[250,450,900,1200,1600,2200,2800,3500,6000,8500])",
+        "self.assertEqual([x[1] for x in VISTAS[:10]],[250,450,900,1200,1600,2200,2800,3500,6000,8500])",
+        "mantener las 10 escalas Linux")
     legacy_test.write_text(regression,encoding="utf-8")
 
     main = root/"main.py"
