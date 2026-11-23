@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 WORLD_SPAN=40000
 BASE_SIZE=(2160,1080)
-STYLES=("natural_i","natural_ii","sentinel_2016","sentinel_maps")
+STYLES=("natural_i","colorido","sentinel_2016","sentinel_maps")
 
 CONTINENTS=(
     ("AMÉRICA DEL NORTE", -105,46),
