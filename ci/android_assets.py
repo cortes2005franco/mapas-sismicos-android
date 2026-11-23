@@ -282,6 +282,7 @@ def _check_report_coordinates():
     shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
     shutil.copyfile('ci/test_android_coord_text.py',tests/'test_android_coord_text.py')
     shutil.copyfile('ci/test_android_world_view.py',tests/'test_android_world_view.py')
+    shutil.copyfile('ci/test_android_performance.py',tests/'test_android_performance.py')
     # Preserve existing regression intent while updating obsolete assertions:
     # a missing satellite scene now must render offline, not raise an error.
     p=tests/'test_one_time_cache_v15.py'
