@@ -6,6 +6,9 @@ on:
     paths:
       - mapas_sismicos_android_ci_v36.zip
       - ci/android_assets.py
+      - ci/android_optimize.py
+      - ci/android_coord_text.py
+      - ci/test_android_coord_text.py
       - ci/offline_reference_palette.py
       - ci/nasa_world_bundle.py
       - ci/test_android_offline_palette.py
