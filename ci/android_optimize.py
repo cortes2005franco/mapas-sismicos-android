@@ -89,6 +89,17 @@ def apply(root):
         "self.assertEqual([x[1] for x in VISTAS[:10]],[250,450,900,1200,1600,2200,2800,3500,6000,8500])",
         "mantener las 10 escalas Linux")
     legacy_test.write_text(regression,encoding="utf-8")
+    # Keep the original shell-level checks strict, including all ten PC
+    # intervals, and explicitly verify the new full-world selection.
+    shell=root/"probar_antes_de_compilar.sh"
+    body=shell.read_text(encoding="utf-8")
+    body=replace_once(body,
+        "assert len(VISTAS)==10 and len(RES_TEXT)==3 and len(STYLES)==4",
+        "assert len(VISTAS)==11 and len(RES_TEXT)==3 and len(STYLES)==4\n"
+        "assert [x[1] for x in VISTAS[:10]] == [250,450,900,1200,1600,2200,2800,3500,6000,8500]\n"
+        "assert VISTAS[-1] == ('Mundial: todos los continentes',40000)",
+        "configuración escalas Linux + nueva mundial")
+    shell.write_text(body,encoding="utf-8")
 
     main = root/"main.py"
     source = main.read_text(encoding="utf-8")
