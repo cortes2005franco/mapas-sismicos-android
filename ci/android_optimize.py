@@ -223,13 +223,13 @@ def apply(root):
         "                self.status.text=f'PNG {res[0]} × {res[1]} generado en {finished-started:.1f} s (preparación {prepared-started:.1f}; dibujo {drawn-prepared:.1f}; vista previa {finished-drawn:.1f}).'",
         "tiempo real en pantalla")
 
-    # Overlay official Natural Earth admin-0 borders at every scale.
+    # Overlay actual Natural Earth international boundary lines at all scales.
     source = replace_once(source,
-        " # Nombres marinos reales encima del relieve; después el epicentro y",
+        ' if (DATA/"marine").exists():',
         " from android_country_borders import overlay_borders\n"
         " fast_borders=overlay_borders(DATA,lat,lon,(w,h),span_km)\n"
         " im=Image.alpha_composite(im.convert('RGBA'),fast_borders)\n"
-        " # Nombres marinos reales encima del relieve; después el epicentro y",
+        ' if (DATA/"marine").exists():',
         "fronteras visibles en todas las vistas")
 
     # Ensure main work isn't done before the UI has appeared.
