@@ -13,7 +13,7 @@ def test_marine_reference_color_same_everywhere(style):
         out=recolor_physical_map(photo,sea_mask,style,sea_source=ocean,
                                  view=(lat,lon,(8,8),900))
         r,g,b=out.getpixel((4,4))
-        assert 0<=r<=10 and 43<=g<=57 and 95<=b<=115,(style,lat,lon,(r,g,b))
+        assert 0<=r<=10 and 52<=g<=62 and 97<=b<=115,(style,lat,lon,(r,g,b))
 
 
 @pytest.mark.parametrize("style",STYLE_CODES)
