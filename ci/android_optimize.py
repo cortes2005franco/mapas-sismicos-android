@@ -104,43 +104,10 @@ def apply(root):
         "RESOLUTIONS=[(1080,1350),(2160,2700),(3240,4050)]",
         "configuración de la UI sin Shapely al iniciar")
     source = replace_once(source,
-        "    ('Intercontinental (8500 km)',8500),",
-        "    ('Intercontinental (8500 km)',8500),\n"
-        "    ('Mundial: todos los continentes',40000),",
-        "agregar vista mundial de 360 grados")
-    source = replace_once(source,
         "from map_styles import STYLES",
         "from mobile_style_names import STYLES",
         "evitar cargar Pillow para abrir la app")
     settings.write_text(source, encoding="utf-8")
-    # Preserve all 10 original PC levels and make legacy regression explicitly
-    # assert the NEW 11th level instead of rejecting the requested extension.
-    legacy_test=root/"tests"/"test_android_port.py"
-    regression=legacy_test.read_text(encoding="utf-8")
-    regression=replace_once(
-        regression, "self.assertEqual(len(VISTAS),10)",
-        "self.assertEqual(len(VISTAS),11)\n"
-        "        self.assertEqual(VISTAS[-1],('Mundial: todos los continentes',40000))",
-        "original scales plus added world regression")
-    # The original ten scale values must remain exactly unchanged.
-    regression=replace_once(
-        regression,
-        "self.assertEqual([x[1] for x in VISTAS],[250,450,900,1200,1600,2200,2800,3500,6000,8500])",
-        "self.assertEqual([x[1] for x in VISTAS[:10]],[250,450,900,1200,1600,2200,2800,3500,6000,8500])",
-        "mantener las 10 escalas Linux")
-    legacy_test.write_text(regression,encoding="utf-8")
-    # Keep the original shell-level checks strict, including all ten PC
-    # intervals, and explicitly verify the new full-world selection.
-    shell=root/"probar_antes_de_compilar.sh"
-    body=shell.read_text(encoding="utf-8")
-    body=replace_once(body,
-        "assert len(VISTAS)==10 and len(RES_TEXT)==3 and len(STYLES)==4",
-        "assert len(VISTAS)==11 and len(RES_TEXT)==3 and len(STYLES)==4\n"
-        "assert [x[1] for x in VISTAS[:10]] == [250,450,900,1200,1600,2200,2800,3500,6000,8500]\n"
-        "assert VISTAS[-1] == ('Mundial: todos los continentes',40000)",
-        "configuración escalas Linux + nueva mundial")
-    shell.write_text(body,encoding="utf-8")
-
     main = root/"main.py"
     source = main.read_text(encoding="utf-8")
     source = replace_once(source,
@@ -194,20 +161,6 @@ def apply(root):
         "            self._prepare_engine()\n"
         "            from engine import generate",
         "generación en hilo secundario")
-    # The full-world view does not import any expensive Shapely engine.
-    # Every continent is visible in the same fixed [-180,180] raster.
-    source = replace_once(source,
-        "            self._prepare_engine()\n"
-        "            from engine import generate",
-        "            if span==40000:\n"
-        "                from android_world_view import render as _world_render\n"
-        "                def generate(lat,lon,resolution,span_km,style,output,notify=None):\n"
-        "                    return _world_render(self.data_dir,lat,lon,resolution,style,output,notify)\n"
-        "            else:\n"
-        "                self._prepare_engine()\n"
-        "                from engine import generate",
-        "ruta mundial ligera sin importar el motor GIS")
-
     # Exact-repeat requests reuse their successful PNG immediately.
     # Never key by rough coordinate rounding that could move the epicenter.
     source = replace_once(source,
@@ -270,9 +223,17 @@ def apply(root):
         "                self.status.text=f'PNG {res[0]} × {res[1]} generado en {finished-started:.1f} s (preparación {prepared-started:.1f}; dibujo {drawn-prepared:.1f}; vista previa {finished-drawn:.1f}).'",
         "tiempo real en pantalla")
 
+    # Overlay official Natural Earth admin-0 borders at every scale.
+    source = replace_once(source,
+        " # Nombres marinos reales encima del relieve; después el epicentro y",
+        " from android_country_borders import overlay_borders\n"
+        " fast_borders=overlay_borders(DATA,lat,lon,(w,h),span_km)\n"
+        " im=Image.alpha_composite(im.convert('RGBA'),fast_borders)\n"
+        " # Nombres marinos reales encima del relieve; después el epicentro y",
+        "fronteras visibles en todas las vistas")
+
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 2
-    assert "if span==40000:" in source
     main.write_text(source, encoding="utf-8")
 
     raster = root/"raster_map.py"
