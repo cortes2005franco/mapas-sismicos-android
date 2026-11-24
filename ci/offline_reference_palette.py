@@ -240,6 +240,10 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
         _scale(red,.83,44),_scale(green,.75,39),_scale(blue,.71,30)))
     neutral=Image.merge("RGB",(
         _scale(red,.96,10),_scale(green,.98,8),_scale(blue,.87,8)))
+    if style=="sentinel_maps":
+        # Subtle existing Maps-style distinction, within the same palette.
+        neutral=Image.merge("RGB",(
+            _scale(red,.95,10),_scale(green,.985,8),_scale(blue,.855,7)))
     land=Image.composite(forest,neutral,green_mask)
     land=Image.composite(rock,land,dry_mask)
 
