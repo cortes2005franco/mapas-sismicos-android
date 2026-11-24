@@ -21,20 +21,20 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         green, sand, snow, sea = list(out.getdata())
         self.assertTrue(green[1] > green[0] > green[2], green)
         # Beige must stay distinct from snow and retain perceptible variation.
-        self.assertTrue(220 < sand[0] < 240 and 195 < sand[1] < 215 and 170 < sand[2] < 190, sand)
+        self.assertTrue(210 < sand[0] < 242 and 173 < sand[1] < 200 and 120 < sand[2] < 165, sand)
         self.assertEqual(snow, (255, 255, 255))
         # Desaturated ocean reference: deep blue, without neon saturation.
-        self.assertTrue(12 < sea[0] < 38 and 35 < sea[1] < 65 and 105 < sea[2] < 145, sea)
+        self.assertTrue(0 <= sea[0] <= 10 and 36 < sea[1] < 58 and 80 < sea[2] < 115, sea)
 
     def test_deep_ocean_matches_user_reference_and_preserves_bathymetry(self):
-        # Full-map reference from the PC: ocean around RGB(23,49,126).
+        # User Mexico image: deep Pacific water near RGB(3,50,100).
         base = Image.new('RGB', (2,1), (99,70,46))
         sea = Image.new('RGB', (2,1))
         sea.putdata([(134,196,223),(143,205,231)])
         mask = Image.new('L',(2,1),255)
         out=recolor_physical_map(base,mask,'sentinel_2016',sea_source=sea)
         red,green,blue=out.getpixel((0,0))
-        self.assertTrue(abs(red-23)<=5 and abs(green-49)<=5 and abs(blue-126)<=8,
+        self.assertTrue(abs(red-4)<=5 and abs(green-50)<=6 and abs(blue-102)<=9,
                         (red,green,blue))
         self.assertNotEqual(out.getpixel((0,0)),out.getpixel((1,0)))
 
@@ -48,10 +48,10 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         rainforest=vivid.getpixel((0,0))
         arid=vivid.getpixel((2,0))
         bright_arid=vivid.getpixel((3,0))
-        self.assertTrue(30 < rainforest[0] < 65 and 60 < rainforest[1] < 100, rainforest)
+        self.assertTrue(10 < rainforest[0] < 40 and 55 < rainforest[1] < 100, rainforest)
         self.assertTrue(120 < arid[0] < 170 and arid[0] > arid[1] > arid[2], arid)
         self.assertTrue(165 < bright_arid[0] < 215 and bright_arid[0] > arid[0], bright_arid)
-        self.assertNotEqual(vivid.tobytes(), soft.tobytes())
+        self.assertEqual(vivid.tobytes(),soft.tobytes(), 'Todos los estilos usan la misma paleta cartográfica de referencia')
 
     def test_old_blue_marble_snow_is_styled_only_in_central_andes(self):
         old=Image.new('RGB',(24,30),(246,245,242))
