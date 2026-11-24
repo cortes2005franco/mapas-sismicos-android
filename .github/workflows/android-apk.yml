@@ -8,12 +8,12 @@ on:
       - ci/android_assets.py
       - ci/android_optimize.py
       - ci/android_coord_text.py
-      - ci/android_world_view.py
-      - ci/android_world_assets.py
       - ci/android_fast_coast.py
+      - ci/android_country_borders.py
+      - ci/test_android_palette_world.py
+      - ci/test_android_borders.py
       - ci/android_city_index.py
       - ci/test_android_performance.py
-      - ci/test_android_world_view.py
       - ci/test_android_coord_text.py
       - ci/offline_reference_palette.py
       - ci/nasa_world_bundle.py
