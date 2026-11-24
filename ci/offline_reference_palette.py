@@ -174,8 +174,8 @@ def _tone_down_historical_andes_snow(land, base, lat, lon, size, span_km):
     north = lat + lat_span/2
     west = lon - lon_span/2
     # Only northern/central Andes in Chile/Argentina: not worldwide.
-    west_bound,east_bound=-72.8,-66.5
-    south_bound,north_bound=-35.8,-28.0
+    west_bound,east_bound=-75.0,-65.0
+    south_bound,north_bound=-45.0,-25.0
     if (north < south_bound or north-lat_span > north_bound
         or west > east_bound or west+lon_span < west_bound):
         return land
