@@ -1,6 +1,6 @@
 """True-color, entirely offline global map styles for Android.
 
-Geography: NASA Blue Marble Next Generation (June 2004), full-world
+Geography: NASA Blue Marble Next Generation (January 2004), full-world
 equirectangular 21600x10800 pixels; Natural Earth for physical sea relief
 and coastline mask; GeoNames / the existing engine supply all labels.
 No on-device internet requests or coordinate changes occur here.
@@ -19,7 +19,7 @@ ROWS = 6
 TILE = 1800
 WORLD_WIDTH = COLS * TILE
 WORLD_HEIGHT = ROWS * TILE
-SOURCE_NAME = "NASA Blue Marble Next Generation June 2004"
+SOURCE_NAME = "NASA Blue Marble Next Generation January 2004"
 STYLE_CODES = ("natural_i", "colorido", "sentinel_2016", "sentinel_maps")
 
 
@@ -31,7 +31,7 @@ def _scale(channel, multiplier, offset=0):
 
 
 def _tile_path(folder, row, col):
-    prefix = "ne_relief" if Path(folder).name=="relief_fast" else "bmng_200406"
+    prefix = "ne_relief" if Path(folder).name=="relief_fast" else "bmng_200401"
     return Path(folder) / f"{prefix}_r{row:02d}_c{col:02d}.jpg"
 
 
@@ -164,7 +164,8 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
 def _tone_down_historical_andes_snow(land, base, lat, lon, size, span_km):
     """Visual warm-rock tone for historic snow in the central Chilean Andes.
 
-    NASA BMNG is dated June 2004. This is an artistic style correction, NOT
+    NASA BMNG is dated January 2004 (Southern Hemisphere summer). This is an
+    artistic style correction, NOT
     an observation of current snow cover. Restrict it geographically so
     Antarctic ice, genuine glaciers and snowy regions elsewhere are unchanged.
     """
@@ -212,7 +213,7 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
     """Reproduce the reference's BLUE/VEGETATION/ROCK palette WORLDWIDE.
 
     Colors are calibrated from the supplied Mexico reference (ocean dark
-    ~RGB(3,50,100), rich green ~RGB(56,92,20), ochre arid land ~RGB(126,88,69)).
+    ~RGB(1,49,97), rich green ~RGB(52,95,17), ochre arid land ~RGB(145,104,68)).
     This palette applies to real NASA/Natural Earth pixels at every longitude;
     it does NOT reconstruct imagery, move contours, or claim current snow data.
     All styles share the same calibrated land/sea RGB response.
@@ -238,9 +239,9 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
     # Saturated but *natural* rainforest, earthy deserts, detailed mountains.
     # Do not flatten any pixel: channel mappings retain the underlying terrain.
     forest=Image.merge("RGB",(
-        _scale(red,.72,2),_scale(green,1.17,14),_scale(blue,.67,4)))
+        _scale(red,.83,9),_scale(green,1.39,31),_scale(blue,.52,0)))
     rock=Image.merge("RGB",(
-        _scale(red,.83,44),_scale(green,.75,39),_scale(blue,.71,30)))
+        _scale(red,.88,46),_scale(green,.75,39),_scale(blue,.71,30)))
     neutral=Image.merge("RGB",(
         _scale(red,.96,10),_scale(green,.98,8),_scale(blue,.87,8)))
     if style=="sentinel_maps":
@@ -267,7 +268,7 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
     # Deep Pacific target derived from the example photo. The RGB mapping
     # preserves variations already present in real Natural Earth bathymetry.
     ocean=Image.merge("RGB",(
-        _scale(wr,.065,-5),_scale(wg,.35,-19),_scale(wb,.60,-32)))
+        _scale(wr,.04,-6),_scale(wg,.35,-11),_scale(wb,.60,-27)))
     # Enhance existing trench texture; never draw a guessed bathymetric line.
     if min(ocean.size)>=32:
         ocean=ImageEnhance.Sharpness(ocean).enhance(1.65)
