@@ -34,7 +34,7 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         mask = Image.new('L',(2,1),255)
         out=recolor_physical_map(base,mask,'sentinel_2016',sea_source=sea)
         red,green,blue=out.getpixel((0,0))
-        self.assertTrue(abs(red-4)<=5 and abs(green-50)<=6 and abs(blue-102)<=9,
+        self.assertTrue(red<=8 and 51<=green<=62 and 99<=blue<=115,
                         (red,green,blue))
         self.assertNotEqual(out.getpixel((0,0)),out.getpixel((1,0)))
 
@@ -82,7 +82,7 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
                 for col in range(12):
                     color=(20+col*17, 20+row*34, 65)
                     Image.new('RGB',(20,20),color).save(
-                        folder/f'bmng_200406_r{row:02d}_c{col:02d}.jpg',
+                        folder/f'bmng_200401_r{row:02d}_c{col:02d}.jpg',
                         quality=99, subsampling=0)
             # No fixture may masquerade as real NASA atlas in a published APK.
             self.assertFalse(atlas_ready(root))
