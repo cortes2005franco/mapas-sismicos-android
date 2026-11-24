@@ -1,6 +1,7 @@
 """Acquire and tile NASA's REAL worldwide Blue Marble true-color data for APKs.
 
-Source: NASA Earth Observatory, Blue Marble Next Generation June 2004.
+Source: NASA Earth Observatory, Blue Marble Next Generation January 2004.
+January is SOUTHERN HEMISPHERE SUMMER imagery, NOT a current snow map.
 Tiles preserve the published global equirectangular grid (21600x10800).
 The files ship in the APK, not as downloads at application runtime.
 """
@@ -16,10 +17,10 @@ from PIL import Image
 
 WIDTH, HEIGHT, TILE = 21600, 10800, 1800
 COLS, ROWS = 12, 6
-SOURCE_NAME = "NASA Blue Marble Next Generation June 2004"
+SOURCE_NAME = "NASA Blue Marble Next Generation January 2004"
 SOURCES = [
-    "https://portal.nccs.nasa.gov/datashare/g6dev/BMNG/world.200406.3x21600x10800.jpg",
-    "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography/june/world.topo.200406.3x21600x10800.jpg",
+    "https://portal.nccs.nasa.gov/datashare/g6dev/BMNG/world.200401.3x21600x10800.jpg",
+    "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography/january/world.topo.200401.3x21600x10800.jpg",
 ]
 
 
@@ -83,7 +84,7 @@ def bundle_nasa_world(folder):
                     for col in range(COLS):
                         crop = source.crop((col*TILE, row*TILE,
                                             (col+1)*TILE, (row+1)*TILE))
-                        path = folder / f"bmng_200406_r{row:02d}_c{col:02d}.jpg"
+                        path = folder / f"bmng_200401_r{row:02d}_c{col:02d}.jpg"
                         crop.convert("RGB").save(path, format="JPEG",
                                                  quality=91, subsampling=0,
                                                  optimize=True)
@@ -103,7 +104,7 @@ def bundle_nasa_world(folder):
         }
         (folder/"manifest.json").write_text(json.dumps(meta, indent=2),
                                              encoding="utf-8")
-        tiles = list(folder.glob("bmng_200406_r??_c??.jpg"))
+        tiles = list(folder.glob("bmng_200401_r??_c??.jpg"))
         if len(tiles) != COLS*ROWS:
             raise RuntimeError(f"NASA: se esperaban {COLS*ROWS} teselas, hay {len(tiles)}.")
         print("NASA mundial incluido: 72 teselas reales georreferenciadas; ",
