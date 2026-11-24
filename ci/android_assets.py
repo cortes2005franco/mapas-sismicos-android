@@ -403,7 +403,7 @@ def bundle():
         assert count>=15+2*(72+1),'Atlas completo: capas reales, NASA y Natural Earth'
         assert all(any(x.startswith(key+'/') for x in check.namelist()) for key in NEEDED)
         assert 'satellite_world/manifest.json' in check.namelist()
-        assert len([n for n in check.namelist() if n.startswith('satellite_world/bmng_200406_r') and n.endswith('.jpg')])==72
+        assert len([n for n in check.namelist() if n.startswith('satellite_world/bmng_200401_r') and n.endswith('.jpg')])==72
         assert len([n for n in check.namelist() if n.startswith('relief_fast/ne_relief_r') and n.endswith('.jpg')])==72
         assert 'cities/geonames_fast.sqlite3' in check.namelist()
         assert 'relief_fast/manifest.json' in check.namelist()
