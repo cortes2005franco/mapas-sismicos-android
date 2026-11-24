@@ -58,6 +58,19 @@ def apply(root):
         " return _cities()\n\n"
         "def _render_local_labels(draw,w,h,lat,lon,lat_span,span_km,pixel_geo):",
         "índice geográfico exacto de GeoNames")
+    # Insert directly after the background image in generate(), preserving
+    # every coordinate, label, and the original engine's other operations.
+    import re
+    source, border_calls = re.subn(
+        r"(?m)^([ \t]*)im=render_background\([^\n]*\)$",
+        lambda m: (
+            m.group(0) + "\n"
+            + m.group(1) + "from android_country_borders import overlay_borders\n"
+            + m.group(1) + "im=Image.alpha_composite(im.convert('RGBA'),"
+            + "overlay_borders(DATA,lat,lon,(w,h),span_km))"
+        ),
+        source)
+    assert border_calls==1, f"Motor geográfico incompatible: render_background={border_calls}"
     engine.write_text(source, encoding="utf-8")
 
     country = root / "continental.py"
@@ -223,14 +236,6 @@ def apply(root):
         "                self.status.text=f'PNG {res[0]} × {res[1]} generado en {finished-started:.1f} s (preparación {prepared-started:.1f}; dibujo {drawn-prepared:.1f}; vista previa {finished-drawn:.1f}).'",
         "tiempo real en pantalla")
 
-    # Overlay actual Natural Earth international boundary lines at all scales.
-    source = replace_once(source,
-        ' if (DATA/"marine").exists():',
-        " from android_country_borders import overlay_borders\n"
-        " fast_borders=overlay_borders(DATA,lat,lon,(w,h),span_km)\n"
-        " im=Image.alpha_composite(im.convert('RGBA'),fast_borders)\n"
-        ' if (DATA/"marine").exists():',
-        "fronteras visibles en todas las vistas")
 
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 2
