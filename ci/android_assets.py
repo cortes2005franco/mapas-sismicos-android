@@ -164,16 +164,6 @@ def _check_sentinel(Image):
         mosaic.save(target)
         assert cached_satellite(directory,-27.36,-70.33,(120,150),450).size==(120,150)
 '''
-    # Keep native Android 10/14 coordinate and style checks strict,
-    # but include the new 11th worldwide level without losing the ten
-    # original desktop distances.
-    s=replace(s,
-        "or len(mobile_settings.VISTAS)!=10 or len(mobile_settings.RES_TEXT)!=3",
-        "or len(mobile_settings.VISTAS)!=11\n"
-        "        or [x[1] for x in mobile_settings.VISTAS[:10]] != [250,450,900,1200,1600,2200,2800,3500,6000,8500]\n"
-        "        or mobile_settings.VISTAS[-1] != ('Mundial: todos los continentes',40000)\n"
-        "        or len(mobile_settings.RES_TEXT)!=3",
-        'prueba Android nativa: 10 escalas originales y vista mundial')
     s += """
 def _check_fast_coast(app):
     from android_fast_coast import ocean_mask_fast
@@ -259,6 +249,7 @@ def _check_report_coordinates():
     shutil.copyfile('ci/test_android_offline_palette.py',tests/'test_android_offline_palette.py')
     shutil.copyfile('ci/test_android_coord_text.py',tests/'test_android_coord_text.py')
     shutil.copyfile('ci/test_android_performance.py',tests/'test_android_performance.py')
+    shutil.copyfile('ci/test_android_palette_world.py',tests/'test_android_palette_world.py')
     # Preserve existing regression intent while updating obsolete assertions:
     # a missing satellite scene now must render offline, not raise an error.
     p=tests/'test_one_time_cache_v15.py'
@@ -360,7 +351,7 @@ def _check_report_coordinates():
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_country_borders.py','android_fast_coast.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
+    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_country_borders.py','android_fast_coast.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_palette_world.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
