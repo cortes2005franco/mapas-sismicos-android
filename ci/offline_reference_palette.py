@@ -271,8 +271,12 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
 
     # Preserve blue lakes only when Natural Earth itself marks them blue;
     # the exact ocean/land distinction still comes from geographic polygons.
-    lake=Image.merge("RGB",(
-        _scale(wr,.18,-1),_scale(wg,.36,-8),_scale(wb,.57,-7)))
+    if style=="sentinel_maps":
+        lake=Image.merge("RGB",(
+            _scale(wr,.19,0),_scale(wg,.375,-8),_scale(wb,.58,-6)))
+    else:
+        lake=Image.merge("RGB",(
+            _scale(wr,.18,-1),_scale(wg,.36,-8),_scale(wb,.57,-7)))
     lake_mask=ImageChops.multiply(
         ImageChops.subtract(wb,wg).point(
             [min(255,max(0,v-7)*15) for v in range(256)]),
