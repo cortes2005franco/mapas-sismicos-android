@@ -152,8 +152,11 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
                     if box[2]<=box[0] or box[3]<=box[1]:
                         raise ValueError("Recorte geográfico inválido")
                     part = src.crop(box).convert("RGB")
-                    part = part.resize((dest_w, dest_h),
-                                       Image.Resampling.BILINEAR)
+                    # High-quality bicubic resampling for the real satellite
+                    # image. Keep the physical relief bilinear for speed.
+                    method=(Image.Resampling.BICUBIC if folder.name=="satellite_world"
+                            else Image.Resampling.BILINEAR)
+                    part = part.resize((dest_w, dest_h),method)
                 out.paste(part, (px0, py0))
     return out
 
