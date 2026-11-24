@@ -112,7 +112,7 @@ def ensure_cartography(data_dir,status=None):
     s=p.read_text(encoding='utf-8')
     s=replace(s,
         "    record('png_completo_1080', lambda: _check_map(engine, Image))",
-        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))\n    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())\n    record('coastline_natural_earth_rapida', lambda: _check_fast_coast(app))",
+        "    record('png_completo_1080', lambda: _check_map(engine, Image))\n    record('cartografia_mundial_real', lambda: _check_atlas(app, engine, Image))\n    record('sentinel_cache_android', lambda: _check_sentinel(Image))\n    record('reporte_texto_coordenadas', lambda: _check_report_coordinates())\n    record('coastline_natural_earth_rapida', lambda: _check_fast_coast(app))\n    record('fronteras_todas_las_vistas', lambda: _check_borders(app))",
         'smoke cartografía real')
     s += '''
 
@@ -165,6 +165,14 @@ def _check_sentinel(Image):
         assert cached_satellite(directory,-27.36,-70.33,(120,150),450).size==(120,150)
 '''
     s += """
+def _check_borders(app):
+    from android_country_borders import overlay_borders
+    from pathlib import Path
+    assert list((Path(app.data_dir)/'countries').glob('*.shp')), 'Faltan fronteras reales Natural Earth'
+    for span in (450,1600,6000):
+        layer=overlay_borders(app.data_dir,-33.4,-70.6,(360,450),span)
+        assert layer.getbbox() is not None, 'Fronteras ausentes en escala '+str(span)
+
 def _check_fast_coast(app):
     from android_fast_coast import ocean_mask_fast
     from PIL import Image
@@ -250,6 +258,7 @@ def _check_report_coordinates():
     shutil.copyfile('ci/test_android_coord_text.py',tests/'test_android_coord_text.py')
     shutil.copyfile('ci/test_android_performance.py',tests/'test_android_performance.py')
     shutil.copyfile('ci/test_android_palette_world.py',tests/'test_android_palette_world.py')
+    shutil.copyfile('ci/test_android_borders.py',tests/'test_android_borders.py')
     # Preserve existing regression intent while updating obsolete assertions:
     # a missing satellite scene now must render offline, not raise an error.
     p=tests/'test_one_time_cache_v15.py'
@@ -351,7 +360,7 @@ def _check_report_coordinates():
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_country_borders.py','android_fast_coast.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_palette_world.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
+    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_country_borders.py','android_fast_coast.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_palette_world.py','tests/test_android_borders.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
