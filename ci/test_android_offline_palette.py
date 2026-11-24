@@ -51,7 +51,7 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         self.assertTrue(10 < rainforest[0] < 40 and 55 < rainforest[1] < 100, rainforest)
         self.assertTrue(120 < arid[0] < 170 and arid[0] > arid[1] > arid[2], arid)
         self.assertTrue(165 < bright_arid[0] < 215 and bright_arid[0] > arid[0], bright_arid)
-        self.assertEqual(vivid.tobytes(),soft.tobytes(), 'Todos los estilos usan la misma paleta cartográfica de referencia')
+        self.assertNotEqual(vivid.tobytes(),soft.tobytes(), 'Se conserva la pequeña variante visual Maps dentro de la paleta común')
 
     def test_old_blue_marble_snow_is_styled_only_in_central_andes(self):
         old=Image.new('RGB',(24,30),(246,245,242))
