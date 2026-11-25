@@ -12,6 +12,49 @@ def replace_once(source, original, replacement, label):
     return source.replace(original, replacement, 1)
 
 
+def _fast_png_export(source):
+    """Apply lossless faster compression only to generate()'s final PNG save.
+
+    Do not rewrite the rest of the engine or affect any non-PNG output.
+    Use AST to tolerate the original archive's exact variable names.
+    """
+    import ast
+    tree=ast.parse(source)
+    functions=[node for node in tree.body if isinstance(node,ast.FunctionDef)
+               and node.name=="generate"]
+    if len(functions)!=1:
+        raise ValueError("No se encuentra generate() del motor original")
+    candidates=[]
+    for node in ast.walk(functions[0]):
+        if not (isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)
+                and node.func.attr=="save"):
+            continue
+        fmt=next((kw.value for kw in node.keywords if kw.arg=="format"),None)
+        if fmt is None and len(node.args)>1:
+            fmt=node.args[1]
+        if fmt is not None and not (isinstance(fmt,ast.Constant)
+                                    and str(fmt.value).upper()=="PNG"):
+            continue
+        if any(kw.arg is None for kw in node.keywords):
+            continue
+        candidates.append(node)
+    if len(candidates)!=1:
+        print("PNG rápido: guardado original conservado; llamada no inequívoca")
+        return source
+    node=candidates[0]
+    node.keywords=[kw for kw in node.keywords if kw.arg not in ("compress_level","optimize")]
+    node.keywords.extend([ast.keyword(arg="compress_level",value=ast.Constant(1)),
+                          ast.keyword(arg="optimize",value=ast.Constant(False))])
+    lines=source.splitlines(keepends=True)
+    # AST columns are UTF-8 byte offsets.
+    before=lines[node.lineno-1].encode("utf-8")[:node.col_offset].decode("utf-8")
+    after=lines[node.end_lineno-1].encode("utf-8")[node.end_col_offset:].decode("utf-8")
+    changed="".join(lines[:node.lineno-1])+before+ast.unparse(node)+after+"".join(lines[node.end_lineno:])
+    ast.parse(changed)
+    print("PNG rápido: compresión 1 sin pérdida, resolución original")
+    return changed
+
+
 def apply(root):
     root = Path(root)
     engine = root / "engine.py"
@@ -71,7 +114,7 @@ def apply(root):
         ),
         source)
     assert border_calls==1, f"Motor geográfico incompatible: render_background={border_calls}"
-    engine.write_text(source, encoding="utf-8")
+    engine.write_text(_fast_png_export(source), encoding="utf-8")
 
     country = root / "continental.py"
     source = country.read_text(encoding="utf-8")
@@ -200,7 +243,7 @@ def apply(root):
         "            if getattr(self,'_preview_for_path',None)!=Path(path) or not thumb.is_file():\n"
         "                with PILImage.open(path) as img:\n"
         "                    img.thumbnail((750,1100),PILImage.Resampling.BILINEAR)\n"
-        "                    img.convert('RGB').save(thumb,format='PNG')\n"
+        "                    img.convert('RGB').save(thumb,format='PNG',compress_level=1)\n"
         "                self._preview_for_path=Path(path)",
         "reusar vista previa")
 

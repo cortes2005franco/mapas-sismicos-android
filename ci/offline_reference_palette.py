@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from array import array
 from pathlib import Path
 from functools import lru_cache
 
@@ -209,18 +210,8 @@ def _tone_down_historical_andes_snow(land, base, lat, lon, size, span_km):
     return result
 
 
-def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None):
-    """Reproduce the reference's BLUE/VEGETATION/ROCK palette WORLDWIDE.
-
-    Colors are calibrated from the supplied Mexico reference (ocean dark
-    ~RGB(1,49,97), rich green ~RGB(52,95,17), ochre arid land ~RGB(145,104,68)).
-    This palette applies to real NASA/Natural Earth pixels at every longitude;
-    it does NOT reconstruct imagery, move contours, or claim current snow data.
-    All styles share the same calibrated land/sea RGB response.
-    """
-    if style not in STYLE_CODES:
-        raise ValueError("Estilo de color desconocido")
-    base=base.convert("RGB")
+def _land_colors(base, style):
+    """Reference channel transform; no spatial operation or geography changes."""
     red,green,blue=base.split()
 
     # Green identity comes ONLY from the satellite source: no painted
@@ -239,9 +230,9 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
     # Saturated but *natural* rainforest, earthy deserts, detailed mountains.
     # Do not flatten any pixel: channel mappings retain the underlying terrain.
     forest=Image.merge("RGB",(
-        _scale(red,.83,9),_scale(green,1.39,31),_scale(blue,.52,0)))
+        _scale(red,.76,9),_scale(green,1.10,20),_scale(blue,.38,0)))
     rock=Image.merge("RGB",(
-        _scale(red,.88,46),_scale(green,.75,39),_scale(blue,.71,30)))
+        _scale(red,.88,46),_scale(green,.78,39),_scale(blue,.68,30)))
     neutral=Image.merge("RGB",(
         _scale(red,.96,10),_scale(green,.98,8),_scale(blue,.87,8)))
     if style=="sentinel_maps":
@@ -260,18 +251,69 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
     # White is preserved at poles and where visually appropriate, but the
     # 2004 source's oversnowed central Chile is toned down in real coordinates.
     land=Image.composite(base,land,snow_mask)
+    return land
+
+
+@lru_cache(maxsize=2)
+def _land_lut(style):
+    """Native Pillow color lookup for full-resolution output, not a smaller map.
+
+    A 65-level cube samples the same RGB transform; interpolation only changes
+    color rounding. No source pixel, coordinate, label or geographic mask is
+    downsampled. Cache the compact float table, not another full 3K image.
+    """
+    n=65
+    levels=[round(255*i/(n-1)) for i in range(n)]
+    samples=Image.new("RGB",(n*n,n))
+    samples.putdata([(r,g,b) for b in levels for g in levels for r in levels])
+    colored=_land_colors(samples,style)
+    table=array("f",(value/255 for value in colored.tobytes()))
+    return ImageFilter.Color3DLUT(n,table,_copy_table=False)
+
+
+def _render_land(base, style):
+    if base.width*base.height >= 4_000_000:
+        return base.filter(_land_lut(style))
+    return _land_colors(base,style)
+
+
+def _ocean_colors(physical):
+    physical=physical.convert("RGB") if physical.mode!="RGB" else physical
+    wr,wg,wb=physical.split()
+    # New world-map reference: deep teal-blue shadows (roughly 0,43,65),
+    # with brighter cyan ridges. Preserve actual bathymetric variation.
+    ocean=Image.merge("RGB",(
+        _scale(wr,.14,-22),_scale(wg,.65,-73),_scale(wb,1.10,-145)))
+    if min(ocean.size)>=32:
+        ocean=ImageEnhance.Sharpness(ocean).enhance(1.65)
+    return ocean
+
+
+def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None):
+    """Reproduce the reference's BLUE/VEGETATION/ROCK palette WORLDWIDE.
+
+    Updated using the supplied world-map reference (Pacific median about
+    RGB(0,43,65), Amazon green about RGB(26,59,2), warm arid highlights).
+    These are sampled visual targets, not exact pixel matches to NASA data.
+    This palette applies to real NASA/Natural Earth pixels at every longitude;
+    it does NOT reconstruct imagery, move contours, or claim current snow data.
+    All styles share the same calibrated land/sea RGB response.
+    """
+    if style not in STYLE_CODES:
+        raise ValueError("Estilo de color desconocido")
+    base=base.convert("RGB") if base.mode!="RGB" else base
+    water_mask=water_mask.convert("L")
+    low_mask,high_mask=water_mask.getextrema()
+    # Open ocean needs neither land color processing nor coastal filtering.
+    # Land-only views still retain physical lake colors.
+    if low_mask==255:
+        return _ocean_colors(sea_source if sea_source is not None else base)
+    land=_render_land(base,style)
     if view is not None:
         land=_tone_down_historical_andes_snow(land,base,*view)
 
     physical=(sea_source if sea_source is not None else base).convert("RGB")
     wr,wg,wb=physical.split()
-    # Deep Pacific target derived from the example photo. The RGB mapping
-    # preserves variations already present in real Natural Earth bathymetry.
-    ocean=Image.merge("RGB",(
-        _scale(wr,.04,-6),_scale(wg,.35,-11),_scale(wb,.60,-27)))
-    # Enhance existing trench texture; never draw a guessed bathymetric line.
-    if min(ocean.size)>=32:
-        ocean=ImageEnhance.Sharpness(ocean).enhance(1.65)
 
     # Preserve blue lakes only when Natural Earth itself marks them blue;
     # the exact ocean/land distinction still comes from geographic polygons.
@@ -287,7 +329,10 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
         ImageChops.subtract(wg,wr).point(
             [min(255,max(0,v-9)*13) for v in range(256)]))
     land=Image.composite(lake,land,lake_mask)
-    result=Image.composite(ocean,land,water_mask.convert("L"))
+    if high_mask==0:
+        return land
+    ocean=_ocean_colors(physical)
+    result=Image.composite(ocean,land,water_mask)
 
     # Narrow pale-gold shoreline like the reference: the coastline is
     # derived from the genuine geographic sea mask, not hand-drawn vectors.
@@ -305,8 +350,8 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
 def offline_reference_background(data_dir, lat, lon, size, span_km, style):
     # Bounded reusable background cache; never cache overlays/epicenter labels.
     return _render_reference_cached(
-        str(Path(data_dir)), round(float(lat), 7), round(float(lon), 7),
-        tuple(size), round(float(span_km), 4), style).copy()
+        str(Path(data_dir)), float(lat), float(lon),
+        tuple(size), float(span_km), style).copy()
 
 
 @lru_cache(maxsize=2)

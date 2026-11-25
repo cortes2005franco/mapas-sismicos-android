@@ -38,3 +38,36 @@ def test_no_geography_or_user_overlay_edited():
     out=recolor_physical_map(base,mask,"natural_i",sea_source=physical)
     assert out.size==(2,1)
     assert out.getpixel((0,0)) != out.getpixel((1,0))
+
+
+def test_new_reference_ocean_shadows_and_teal_relief():
+    photo=Image.new("RGB",(3,1),(90,70,50))
+    physical=Image.new("RGB",(3,1))
+    physical.putdata([(90,178,191),(134,196,223),(230,250,250)])
+    mask=Image.new("L",photo.size,255)
+    result=recolor_physical_map(photo,mask,"sentinel_2016",sea_source=physical)
+    dark,mid,light=list(result.getdata())
+    assert 0<=dark[0]<=3 and 38<=dark[1]<=46 and 60<=dark[2]<=70
+    assert dark[1]<mid[1]<light[1] and dark[2]<mid[2]<light[2]
+
+
+def test_full_resolution_color_lookup_preserves_pixels_and_detail():
+    from offline_reference_palette import _land_colors, _land_lut
+    colors=[(22,41,9),(56,92,20),(100,70,40),(221,193,158),
+            (255,255,255),(230,235,240),(30,60,9)]
+    scene=Image.new("RGB",(len(colors),1))
+    scene.putdata(colors)
+    for style in STYLE_CODES:
+        exact=_land_colors(scene,style)
+        fast=scene.filter(_land_lut(style))
+        assert fast.size==scene.size
+        assert fast.getpixel((4,0))==(255,255,255)
+        for a,b in zip(exact.getdata(),fast.getdata()):
+            assert max(abs(x-y) for x,y in zip(a,b))<=8,(style,a,b)
+    # Actual 3K path: no reduction of the pixel grid, and no loss of a
+    # one-pixel detail between two contrasting source colors.
+    full=Image.new("RGB",(3240,4050),(56,92,20))
+    full.putpixel((1620,2025),(221,193,158))
+    result=recolor_physical_map(full,Image.new("L",full.size,0),"sentinel_2016")
+    assert result.size==(3240,4050)
+    assert result.getpixel((1620,2025))!=result.getpixel((1619,2025))
