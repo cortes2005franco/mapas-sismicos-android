@@ -65,3 +65,11 @@ def test_original_style_labels_available_without_loading_graphics_engine():
     from map_styles import STYLES
     assert mobile_settings.STYLES == STYLES
     assert len(mobile_settings.STYLES) == 4
+
+
+def test_android_exposes_only_one_real_style():
+    from mobile_style_names import UI_STYLES,STYLES
+    assert tuple(UI_STYLES)==("sentinel_2016",)
+    assert UI_STYLES["sentinel_2016"]==STYLES["sentinel_2016"]
+    from pathlib import Path
+    assert "tuple(UI_STYLES.values())" in (Path(__file__).resolve().parents[1]/"main.py").read_text()

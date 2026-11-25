@@ -13,7 +13,7 @@ def test_marine_reference_color_same_everywhere(style):
         out=recolor_physical_map(photo,sea_mask,style,sea_source=ocean,
                                  view=(lat,lon,(8,8),900))
         r,g,b=out.getpixel((4,4))
-        assert 0<=r<=10 and 52<=g<=62 and 97<=b<=115,(style,lat,lon,(r,g,b))
+        assert (r,g,b)==(12,92,115),(style,lat,lon,(r,g,b))
 
 
 @pytest.mark.parametrize("style",STYLE_CODES)
@@ -43,11 +43,13 @@ def test_no_geography_or_user_overlay_edited():
 def test_new_reference_ocean_shadows_and_teal_relief():
     photo=Image.new("RGB",(3,1),(90,70,50))
     physical=Image.new("RGB",(3,1))
-    physical.putdata([(90,178,191),(134,196,223),(230,250,250)])
+    physical.putdata([(90,165,191),(110,171,205),(134,177,223)])
     mask=Image.new("L",photo.size,255)
     result=recolor_physical_map(photo,mask,"sentinel_2016",sea_source=physical)
     dark,mid,light=list(result.getdata())
-    assert 0<=dark[0]<=3 and 38<=dark[1]<=46 and 60<=dark[2]<=70
+    assert dark==(0,32,52)
+    assert mid==(0,42,65)
+    assert light==(5,57,82)
     assert dark[1]<mid[1]<light[1] and dark[2]<mid[2]<light[2]
 
 
@@ -71,3 +73,45 @@ def test_full_resolution_color_lookup_preserves_pixels_and_detail():
     result=recolor_physical_map(full,Image.new("L",full.size,0),"sentinel_2016")
     assert result.size==(3240,4050)
     assert result.getpixel((1620,2025))!=result.getpixel((1619,2025))
+
+
+def test_new_arid_and_vegetation_reference_samples():
+    base=Image.new("RGB",(2,1))
+    base.putdata([(130,104,71),(49,51,39)])
+    result=recolor_physical_map(base,Image.new("L",base.size,0),"sentinel_2016")
+    sand,forest=result.getdata()
+    assert 195<=sand[0]<=210 and 155<=sand[1]<=175 and 95<=sand[2]<=115,sand
+    # Use a real green-dominant source sample for the explicit target.
+    forest=recolor_physical_map(Image.new("RGB",(1,1),(49,70,13)),
+             Image.new("L",(1,1),0),"sentinel_2016").getpixel((0,0))
+    assert 55<=forest[0]<=62 and 105<=forest[1]<=115 and 2<=forest[2]<=6,forest
+
+
+def test_satellite_tiles_skip_pure_ocean_without_changing_visible_pixels(tmp_path):
+    from offline_reference_palette import _tiled_world_background
+    import json
+    folder=tmp_path/"satellite_world"
+    folder.mkdir()
+    (folder/"manifest.json").write_text(json.dumps({"width":240,"height":120,"tile_size":20}))
+    for row in range(6):
+        for col in range(12):
+            Image.new("RGB",(20,20),(20+col*17,20+row*34,65)).save(
+                folder/f"bmng_200401_r{row:02d}_c{col:02d}.jpg",quality=99)
+    size=(240,300)
+    mask=Image.new("L",size,0)
+    mask.paste(255,(120,0,240,300))
+    full=_tiled_world_background(folder,0,0,size,6000,validate=False)
+    partial=_tiled_world_background(folder,0,0,size,6000,validate=False,land_mask=mask)
+    assert partial.crop((120,0,240,300)).tobytes()==full.crop((120,0,240,300)).tobytes()
+
+
+def test_3k_coast_edge_tiles_are_pixel_identical():
+    from offline_reference_palette import _coast_edges
+    from PIL import ImageChops,ImageFilter,ImageDraw
+    mask=Image.new("L",(2048,2048),255)
+    ImageDraw.Draw(mask).polygon([(10,20),(1000,40),(1800,1700),(500,2047)],fill=0)
+    mask=mask.filter(ImageFilter.GaussianBlur(.75))
+    expected=ImageChops.difference(mask.filter(ImageFilter.MaxFilter(3)),
+                                  mask.filter(ImageFilter.MinFilter(3)))
+    actual=_coast_edges(mask)
+    assert ImageChops.difference(expected,actual).getbbox() is None

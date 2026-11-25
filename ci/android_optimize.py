@@ -55,6 +55,40 @@ def _fast_png_export(source):
     return changed
 
 
+def _one_style_spinner(source):
+    """Keep the existing widget and parser but expose exactly one real style."""
+    import ast
+    tree=ast.parse(source)
+    candidates=[]
+    for node in ast.walk(tree):
+        if isinstance(node,ast.Call) and (
+            (isinstance(node.func,ast.Name) and node.func.id=="Spinner") or
+            (isinstance(node.func,ast.Attribute) and node.func.attr=="Spinner")):
+            values=next((kw for kw in node.keywords if kw.arg=="values"),None)
+            if values is not None and "STYLE" in ast.unparse(values.value).upper():
+                candidates.append(node)
+    if not candidates:
+        # The legacy archive can define STYLE_TEXT in mobile_settings.
+        for node in ast.walk(tree):
+            if isinstance(node,ast.Assign) and isinstance(node.value,ast.Call):
+                if any(isinstance(t,ast.Attribute) and ("style" in t.attr.lower() or "estilo" in t.attr.lower())
+                       for t in node.targets) and (
+                           isinstance(node.value.func,ast.Name) and node.value.func.id=="Spinner"
+                           or isinstance(node.value.func,ast.Attribute) and node.value.func.attr=="Spinner"):
+                    candidates.append(node.value)
+    assert len(candidates)==1,"Selector de estilo no identificado inequívocamente"
+    node=candidates[0]
+    node.keywords=[kw for kw in node.keywords if kw.arg not in ("text","values")]
+    node.keywords.extend([ast.keyword(arg="text",value=ast.parse("next(iter(UI_STYLES.values()))",mode="eval").body),
+                          ast.keyword(arg="values",value=ast.parse("tuple(UI_STYLES.values())",mode="eval").body)])
+    lines=source.splitlines(keepends=True)
+    prefix=lines[node.lineno-1].encode("utf-8")[:node.col_offset].decode("utf-8")
+    suffix=lines[node.end_lineno-1].encode("utf-8")[node.end_col_offset:].decode("utf-8")
+    result="".join(lines[:node.lineno-1])+prefix+ast.unparse(node)+suffix+"".join(lines[node.end_lineno:])
+    ast.parse(result)
+    return result
+
+
 def apply(root):
     root = Path(root)
     engine = root / "engine.py"
@@ -147,10 +181,12 @@ def apply(root):
              and any(isinstance(t,ast.Name) and t.id=="STYLES" for t in item.targets)]
     assert len(matches)==1,"Mapa de estilos original modificado"
     styles=ast.literal_eval(matches[0].value)
-    assert len(styles)==4
+    assert len(styles)==4 and "sentinel_2016" in styles
     (root/"mobile_style_names.py").write_text(
-        '"""Exactly the original 4 Android style labels, no PIL startup import."""\n'
-        +"STYLES = "+repr(styles)+"\n",encoding="utf-8")
+        '"""Legacy engine names; exactly one style is exposed to the Android user."""\n'
+        +"STYLES = "+repr(styles)+"\n"
+        +"UI_STYLES = "+repr({"sentinel_2016":styles["sentinel_2016"]})+"\n",
+        encoding="utf-8")
 
     settings = root/"mobile_settings.py"
     source = settings.read_text(encoding="utf-8")
@@ -170,6 +206,10 @@ def apply(root):
         "from map_styles import STYLES",
         "from mobile_style_names import STYLES",
         "arranque ágil de la UI sin Pillow")
+    source=replace_once(source,"from mobile_style_names import STYLES",
+                        "from mobile_style_names import STYLES, UI_STYLES",
+                        "único estilo cartográfico visible")
+    source=_one_style_spinner(source)
     # Accept full pasted emergency bulletins, dates, descriptions and line breaks.
     # Parsing happens only when Generate is tapped; the raw text stays editable.
     source = replace_once(source,

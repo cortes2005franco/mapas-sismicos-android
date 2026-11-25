@@ -31,6 +31,34 @@ def _scale(channel, multiplier, offset=0):
     ])
 
 
+def _curve(anchors):
+    """Monotonic, piecewise linear transfer preserving source detail."""
+    values=[]
+    for i in range(256):
+        for (a,u),(b,v) in zip(anchors,anchors[1:]):
+            if a<=i<=b:
+                values.append(round(u+(v-u)*(i-a)/(b-a)))
+                break
+    assert len(values)==256
+    return values
+
+
+# Measured Pacific in the new reference: p10/median/p90 RGB
+# (0,32,52)/(0,42,65)/(5,57,82). The previous actual app output
+# was (0,34,77)/(0,38,82)/(2,42,86). Calibrate the real relief
+# luminance, with a linked teal-blue ramp (no blue-only cast).
+_SEA_GREEN=_curve([(0,0),(100,10),(150,22),(165,32),(171,42),
+                  (177,57),(196,92),(223,150),(255,200)])
+_SEA_RED=_curve([(0,0),(42,0),(57,5),(92,12),(150,35),(200,75),(255,135)])
+_SEA_BLUE=_curve([(0,9),(22,42),(32,52),(42,65),(57,82),
+                 (92,115),(150,180),(200,230),(255,255)])
+_SEA_R=[_SEA_RED[g] for g in _SEA_GREEN]
+_SEA_B=[_SEA_BLUE[g] for g in _SEA_GREEN]
+_ROCK_R=_curve([(0,0),(130,150),(160,204),(190,233),(220,248),(240,252),(255,255)])
+_ROCK_G=_curve([(0,0),(90,105),(120,160),(150,196),(180,220),(220,245),(255,255)])
+_ROCK_B=_curve([(0,0),(60,60),(80,100),(120,151),(160,191),(200,225),(255,255)])
+
+
 def _tile_path(folder, row, col):
     prefix = "ne_relief" if Path(folder).name=="relief_fast" else "bmng_200401"
     return Path(folder) / f"{prefix}_r{row:02d}_c{col:02d}.jpg"
@@ -65,7 +93,8 @@ def _manifest(folder):
     return json.loads((Path(folder) / "manifest.json").read_text(encoding="utf-8"))
 
 
-def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
+def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
+                            land_mask=None):
     """Use source-window georeferencing identical to raster_map.py.
 
     Tiles are an efficient physical storage format of one equirectangular
@@ -128,6 +157,11 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True):
                 px0 = dx0 + round((ix0 - x0) / (x1 - x0) * (dx1 - dx0))
                 px1 = dx0 + round((ix1 - x0) / (x1 - x0) * (dx1 - dx0))
                 if px1 <= px0:
+                    continue
+                # No satellite JPEG decode at all for tiles that contribute
+                # only to ocean. The full-resolution geographic mask controls
+                # the decision; partially visible/coastal tiles are unchanged.
+                if land_mask is not None and land_mask.crop((px0,py0,px1,py1)).getbbox() is None:
                     continue
                 path = _tile_path(folder, row, col)
                 if not path.is_file():
@@ -230,9 +264,11 @@ def _land_colors(base, style):
     # Saturated but *natural* rainforest, earthy deserts, detailed mountains.
     # Do not flatten any pixel: channel mappings retain the underlying terrain.
     forest=Image.merge("RGB",(
-        _scale(red,.76,9),_scale(green,1.10,20),_scale(blue,.38,0)))
+        _scale(red,.90,14),_scale(green,1.25,25),_scale(blue,.28,0)))
     rock=Image.merge("RGB",(
-        _scale(red,.88,46),_scale(green,.78,39),_scale(blue,.68,30)))
+        _scale(red,.88,46).point(_ROCK_R),
+        _scale(green,.78,39).point(_ROCK_G),
+        _scale(blue,.68,30).point(_ROCK_B)))
     neutral=Image.merge("RGB",(
         _scale(red,.96,10),_scale(green,.98,8),_scale(blue,.87,8)))
     if style=="sentinel_maps":
@@ -278,22 +314,49 @@ def _render_land(base, style):
 
 
 def _ocean_colors(physical):
-    physical=physical.convert("RGB") if physical.mode!="RGB" else physical
-    wr,wg,wb=physical.split()
-    # New world-map reference: deep teal-blue shadows (roughly 0,43,65),
-    # with brighter cyan ridges. Preserve actual bathymetric variation.
-    ocean=Image.merge("RGB",(
-        _scale(wr,.14,-22),_scale(wg,.65,-73),_scale(wb,1.10,-145)))
+    # Use the genuine Natural Earth bathymetric green luminance for all
+    # three channels: the calibrated ramp preserves ridges without a
+    # mismatched blue cast or invented bathymetry.
+    level=physical.getchannel("G")
+    ocean=Image.merge("RGB",(level.point(_SEA_R),level.point(_SEA_GREEN),
+                              level.point(_SEA_B)))
     if min(ocean.size)>=32:
         ocean=ImageEnhance.Sharpness(ocean).enhance(1.65)
     return ocean
 
 
+def _coast_edges(mask, block=256):
+    """Exact 3x3 morphological edge, computed only on nonuniform tiles.
+
+    One-pixel halo reproduces the original full-image filters at block
+    boundaries; solid sea/land tiles require no rank-filter work.
+    """
+    w,h=mask.size
+    if w*h<4_000_000:
+        return ImageChops.difference(mask.filter(ImageFilter.MaxFilter(3)),
+                                     mask.filter(ImageFilter.MinFilter(3)))
+    result=Image.new("L",mask.size,0)
+    for y in range(0,h,block):
+        for x in range(0,w,block):
+            x1,y1=min(w,x+block),min(h,y+block)
+            padded=(max(0,x-1),max(0,y-1),min(w,x1+1),min(h,y1+1))
+            part=mask.crop(padded)
+            lo,hi=part.getextrema()
+            if lo==hi:
+                continue
+            edge=ImageChops.difference(part.filter(ImageFilter.MaxFilter(3)),
+                                       part.filter(ImageFilter.MinFilter(3)))
+            result.paste(edge.crop((x-padded[0],y-padded[1],
+                                    x1-padded[0],y1-padded[1])),(x,y))
+    return result
+
+
 def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None):
     """Reproduce the reference's BLUE/VEGETATION/ROCK palette WORLDWIDE.
 
-    Updated using the supplied world-map reference (Pacific median about
-    RGB(0,43,65), Amazon green about RGB(26,59,2), warm arid highlights).
+    Calibrated against the new reference and the actual Android screenshot:
+    Pacific median RGB(0,42,65), forest median RGB(56,91,4),
+    warmer brighter ochre and sand. Preserve real spatial data.
     These are sampled visual targets, not exact pixel matches to NASA data.
     This palette applies to real NASA/Natural Earth pixels at every longitude;
     it does NOT reconstruct imagery, move contours, or claim current snow data.
@@ -308,12 +371,21 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
     # Land-only views still retain physical lake colors.
     if low_mask==255:
         return _ocean_colors(sea_source if sea_source is not None else base)
-    land=_render_land(base,style)
+    # Limit expensive pixel transforms to the actual land bounding window.
+    # All math is on the same output pixel grid. A full-size snow correction
+    # is kept for the Andes, whose georeferencing depends on that grid.
+    physical=(sea_source if sea_source is not None else base)
+    if physical.mode!="RGB":
+        physical=physical.convert("RGB")
+    land_box=ImageChops.invert(water_mask).getbbox()
+    land_source=base.crop(land_box)
+    land_part=_render_land(land_source,style)
+    land=Image.new("RGB",base.size)
+    land.paste(land_part,land_box[:2])
     if view is not None:
         land=_tone_down_historical_andes_snow(land,base,*view)
 
-    physical=(sea_source if sea_source is not None else base).convert("RGB")
-    wr,wg,wb=physical.split()
+    wr,wg,wb=physical.crop(land_box).split()
 
     # Preserve blue lakes only when Natural Earth itself marks them blue;
     # the exact ocean/land distinction still comes from geographic polygons.
@@ -328,19 +400,23 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
             [min(255,max(0,v-7)*15) for v in range(256)]),
         ImageChops.subtract(wg,wr).point(
             [min(255,max(0,v-9)*13) for v in range(256)]))
-    land=Image.composite(lake,land,lake_mask)
+    land.paste(Image.composite(lake,land.crop(land_box),lake_mask),land_box[:2])
     if high_mask==0:
         return land
-    ocean=_ocean_colors(physical)
-    result=Image.composite(ocean,land,water_mask)
+    # One-pixel padding preserves the exact sharpness neighborhood where
+    # the bounding box cuts through the raster.
+    x0,y0,x1,y1=water_mask.getbbox()
+    padded=(max(0,x0-1),max(0,y0-1),min(base.width,x1+1),min(base.height,y1+1))
+    sea_part=_ocean_colors(physical.crop(padded))
+    sea_part=sea_part.crop((x0-padded[0],y0-padded[1],x1-padded[0],y1-padded[1]))
+    result=land
+    result.paste(sea_part,(x0,y0),water_mask.crop((x0,y0,x1,y1)))
 
     # Narrow pale-gold shoreline like the reference: the coastline is
     # derived from the genuine geographic sea mask, not hand-drawn vectors.
     if min(result.size)>=64:
         mask=water_mask.convert("L")
-        coast=ImageChops.difference(
-            mask.filter(ImageFilter.MaxFilter(3)),
-            mask.filter(ImageFilter.MinFilter(3)))
+        coast=_coast_edges(mask)
         coast=coast.point([min(170,round(i*.66)) for i in range(256)])
         shoreline=Image.new("RGB",result.size,(222,233,139))
         result=Image.composite(shoreline,result,coast)
@@ -354,22 +430,33 @@ def offline_reference_background(data_dir, lat, lon, size, span_km, style):
         tuple(size), float(span_km), style).copy()
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=1)
 def _render_reference_cached(data_dir, lat, lon, size, span_km, style):
     if style not in STYLE_CODES:
         raise ValueError("El estilo solicitado no es un estilo offline.")
     from raster_map import raster_background
     from coastline_mask import ocean_mask
+    from time import perf_counter
+    started=perf_counter()
     physical = raster_background(data_dir, lat, lon, size, span_km,
                                  style="natural_i").convert("RGB")
+    relief_done=perf_counter()
     sea_mask = ocean_mask(data_dir, lat, lon, size, span_km)
+    coast_done=perf_counter()
+    if sea_mask.getextrema()==(255,255):
+        result=_ocean_colors(physical)
+        print(f'MAPAS_FONDO relieve={relief_done-started:.3f}s costa={coast_done-relief_done:.3f}s satelite=0s paleta={perf_counter()-coast_done:.3f}s',flush=True)
+        return result
     if atlas_ready(data_dir):
-        # The actual global NASA dataset is included in the APK and installed
-        # to the app's persistent storage on first launch.
+        # Avoid decoding satellite-only pixels behind completely open ocean.
         natural_color = _tiled_world_background(
-            Path(data_dir) / "satellite_world", lat, lon, size, span_km)
+            Path(data_dir) / "satellite_world", lat, lon, size, span_km,
+            land_mask=ImageChops.invert(sea_mask))
     else:
         # Legacy installations/tests retain a real Natural Earth fallback.
         natural_color = physical
-    return recolor_physical_map(natural_color, sea_mask, style,
+    satellite_done=perf_counter()
+    result=recolor_physical_map(natural_color, sea_mask, style,
                                 sea_source=physical,view=(lat,lon,size,span_km))
+    print(f'MAPAS_FONDO relieve={relief_done-started:.3f}s costa={coast_done-relief_done:.3f}s satelite={satellite_done-coast_done:.3f}s paleta={perf_counter()-satellite_done:.3f}s',flush=True)
+    return result

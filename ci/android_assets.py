@@ -142,7 +142,21 @@ def _check_atlas(app,engine,Image):
             assert im.getbbox() is not None
     finally:
         output.unlink(missing_ok=True)
-    # Generate BOTH reference styles at Peru/Chile location using genuine atlas.
+    # Generate legacy compatibility styles at Peru/Chile location using genuine atlas.
+    from mobile_style_names import UI_STYLES
+    assert tuple(UI_STYLES)==('sentinel_2016',)
+    from time import perf_counter
+    target=Path(app.user_data_dir)/'atlas_nativo_3k.png'
+    started=perf_counter()
+    try:
+        result=engine.generate(-32.4,-71.6,resolution=(3240,4050),span_km=1600,
+                               style='sentinel_2016',output=target)
+        with Image.open(result) as im:
+            assert im.format=='PNG' and im.size==(3240,4050)
+            im.verify()
+        print(f'MAPAS_PERF_NATIVO_3K segundos={perf_counter()-started:.3f}',flush=True)
+    finally:
+        target.unlink(missing_ok=True)
     for style in ('sentinel_2016','sentinel_maps'):
         target=Path(app.user_data_dir)/('atlas_'+style+'.png')
         try:

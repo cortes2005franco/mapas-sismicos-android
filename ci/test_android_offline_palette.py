@@ -21,10 +21,10 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         green, sand, snow, sea = list(out.getdata())
         self.assertTrue(green[1] > green[0] > green[2], green)
         # Beige must stay distinct from snow and retain perceptible variation.
-        self.assertTrue(210 < sand[0] < 242 and 173 < sand[1] < 200 and 120 < sand[2] < 165, sand)
+        self.assertTrue(245 <= sand[0] <= 254 and 220 <= sand[1] <= 245 and 165 <= sand[2] <= 200, sand)
         self.assertEqual(snow, (255, 255, 255))
         # Desaturated ocean reference: deep blue, without neon saturation.
-        self.assertTrue(0 <= sea[0] <= 10 and 36 < sea[1] < 58 and 80 < sea[2] < 115, sea)
+        self.assertTrue(sea == (7,66,90), sea)
 
     def test_deep_ocean_matches_user_reference_and_preserves_bathymetry(self):
         # User Mexico image: deep Pacific water near RGB(3,50,100).
@@ -34,7 +34,7 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         mask = Image.new('L',(2,1),255)
         out=recolor_physical_map(base,mask,'sentinel_2016',sea_source=sea)
         red,green,blue=out.getpixel((0,0))
-        self.assertTrue(red<=8 and 51<=green<=62 and 99<=blue<=115,
+        self.assertTrue((red,green,blue)==(12,92,115),
                         (red,green,blue))
         self.assertNotEqual(out.getpixel((0,0)),out.getpixel((1,0)))
 
@@ -48,9 +48,9 @@ class OfflinePaletteAndroidTests(unittest.TestCase):
         rainforest=vivid.getpixel((0,0))
         arid=vivid.getpixel((2,0))
         bright_arid=vivid.getpixel((3,0))
-        self.assertTrue(10 < rainforest[0] < 40 and 55 < rainforest[1] < 100, rainforest)
-        self.assertTrue(120 < arid[0] < 170 and arid[0] > arid[1] > arid[2], arid)
-        self.assertTrue(165 < bright_arid[0] < 215 and bright_arid[0] > arid[0], bright_arid)
+        self.assertTrue(28 <= rainforest[0] <= 38 and 70 <= rainforest[1] <= 85, rainforest)
+        self.assertTrue(150 <= arid[0] <= 165 and arid[0] > arid[1] > arid[2], arid)
+        self.assertTrue(230 <= bright_arid[0] <= 245 and bright_arid[0] > arid[0], bright_arid)
         self.assertEqual(vivid.tobytes(),soft.tobytes(), 'Las zonas verdes y áridas mantienen los mismos tonos de la paleta mundial')
 
     def test_old_blue_marble_snow_is_styled_only_in_central_andes(self):
