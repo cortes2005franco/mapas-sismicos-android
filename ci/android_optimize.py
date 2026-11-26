@@ -89,6 +89,56 @@ def _one_style_spinner(source):
     return result
 
 
+def _editorial_engine(source):
+    """Use the new catalog on installed Android data, keep legacy test paths."""
+    import ast
+    tree=ast.parse(source)
+    generate=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="generate")
+    continental=set()
+    for n in ast.walk(tree):
+        if isinstance(n,ast.ImportFrom) and n.module=="continental":
+            continental.update(a.asname or a.name for a in n.names)
+    # The original generator imports continental rendering and calls the
+    # local label renderer in mutually exclusive scale branches. Keep these
+    # intact for original desktop/tests; on installed app render new labels.
+    class Suppress(ast.NodeTransformer):
+        def __init__(self): self.calls=[]
+        def visit_Call(self,node):
+            self.generic_visit(node)
+            name=node.func.id if isinstance(node.func,ast.Name) else (
+                 node.func.attr if isinstance(node.func,ast.Attribute) else "")
+            is_continental=(name in continental or
+                            ("continental" in name.lower() and ("label" in name.lower() or "render" in name.lower())))
+            if name=="_render_local_labels" or is_continental:
+                self.calls.append(name)
+                return ast.IfExp(test=ast.Name(id="_editorial_labels_enabled",ctx=ast.Load()),
+                                 body=ast.List(elts=[],ctx=ast.Load()),orelse=node)
+            return node
+    transform=Suppress()
+    generate=transform.visit(generate)
+    assert "_render_local_labels" in transform.calls and len(transform.calls)>=2,(
+        transform.calls,ast.unparse(generate))
+    # Insert once after the exact existing background/border composition,
+    # before the original epicenter, marine names and attribution.
+    anchor=[i for i,n in enumerate(generate.body)
+            if isinstance(n,ast.Assign) and isinstance(n.value,ast.Call)
+            and isinstance(n.value.func,ast.Attribute)
+            and n.value.func.attr=="alpha_composite"]
+    assert len(anchor)==1,anchor
+    patch=ast.parse("from android_editorial_labels import ready as _editorial_ready, draw_labels as _draw_editorial\n"
+                    "_editorial_labels_enabled=_editorial_ready(DATA)\n"
+                    "if _editorial_labels_enabled:\n"
+                    "    from PIL import ImageDraw as _EditorialDraw\n"
+                    "    _draw_editorial(_EditorialDraw.Draw(im),DATA,w,h,lat,lon,span_km)\n").body
+    generate.body[anchor[0]+1:anchor[0]+1]=patch
+    ast.fix_missing_locations(generate)
+    lines=source.splitlines(keepends=True)
+    source="".join(lines[:generate.lineno-1])+ast.unparse(generate)+"\n"+"".join(lines[generate.end_lineno:])
+    ast.parse(source)
+    print("Editorial: llamadas originales de ciudades sustituidas en Android:",transform.calls,flush=True)
+    return source
+
+
 def apply(root):
     root = Path(root)
     engine = root / "engine.py"
@@ -148,7 +198,7 @@ def apply(root):
         ),
         source)
     assert border_calls==1, f"Motor geográfico incompatible: render_background={border_calls}"
-    engine.write_text(_fast_png_export(source), encoding="utf-8")
+    engine.write_text(_editorial_engine(_fast_png_export(source)), encoding="utf-8")
 
     country = root / "continental.py"
     source = country.read_text(encoding="utf-8")

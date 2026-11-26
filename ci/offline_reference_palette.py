@@ -60,7 +60,7 @@ _ROCK_B=_curve([(0,0),(60,60),(80,100),(120,151),(160,191),(200,225),(255,255)])
 
 
 def _tile_path(folder, row, col):
-    prefix = "ne_relief" if Path(folder).name=="relief_fast" else "bmng_200401"
+    prefix = {"relief_fast":"ne_relief","editorial_v1":"ed"}.get(Path(folder).name,"bmng_200401")
     return Path(folder) / f"{prefix}_r{row:02d}_c{col:02d}.jpg"
 
 
@@ -189,7 +189,7 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
                     part = src.crop(box).convert("RGB")
                     # High-quality bicubic resampling for the real satellite
                     # image. Keep the physical relief bilinear for speed.
-                    method=(Image.Resampling.BICUBIC if folder.name=="satellite_world"
+                    method=(Image.Resampling.BICUBIC if folder.name in ("satellite_world","editorial_v1")
                             else Image.Resampling.BILINEAR)
                     part = part.resize((dest_w, dest_h),method)
                 out.paste(part, (px0, py0))
@@ -423,6 +423,72 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
     return result
 
 
+def editorial_ready(data_dir):
+    folder=Path(data_dir)/"editorial_v1"
+    try:
+        info=_manifest(str(folder))
+        return (info.get("source_name")=="NASA BMNG January 2004 + Natural Earth I, editorial v1"
+                and (info["width"],info["height"],info["tile_size"])==(WORLD_WIDTH,WORLD_HEIGHT,TILE)
+                and all(_tile_path(folder,r,c).stat().st_size>1000
+                        for r in range(ROWS) for c in range(COLS)))
+    except (OSError,ValueError,KeyError,TypeError):
+        return False
+
+
+def _editorial_pixels(nasa,physical,mask):
+    # A distinct Instagram palette: bright sunlit sand, richer vegetation,
+    # dark petrol-blue seas with turquoise relief. Only genuine source pixels
+    # and geographic water masks participate. No generative texture.
+    base=recolor_physical_map(nasa,mask,"sentinel_2016",sea_source=physical)
+    land=ImageEnhance.Color(base).enhance(1.16)
+    land=ImageEnhance.Contrast(land).enhance(1.08)
+    land=ImageEnhance.Sharpness(land).enhance(1.35)
+    level=physical.getchannel("G")
+    r=_curve([(0,0),(125,3),(165,4),(180,12),(205,26),(255,83)])
+    g=_curve([(0,10),(125,29),(165,48),(180,78),(205,131),(255,205)])
+    b=_curve([(0,20),(125,46),(165,77),(180,112),(205,158),(255,234)])
+    sea=Image.merge("RGB",(level.point(r),level.point(g),level.point(b)))
+    sea=ImageEnhance.Sharpness(sea).enhance(1.16)
+    result=Image.composite(sea,land,mask)
+    edge=_coast_edges(mask).point([min(145,round(v*.57)) for v in range(256)])
+    return Image.composite(Image.new("RGB",result.size,(248,222,159)),result,edge)
+
+
+def prepare_editorial(root,data_dir):
+    """Build once in GitHub, at the original NASA 21600x10800 grid."""
+    from android_fast_coast import ocean_mask_fast
+    from hashlib import sha256
+    root,data_dir=Path(root),Path(data_dir)
+    folder=root/"editorial_v1"
+    folder.mkdir(exist_ok=True)
+    source=root/"satellite_world"
+    relief=data_dir/"relief_fast"
+    for row in range(ROWS):
+        for col in range(COLS):
+            with Image.open(_tile_path(source,row,col)) as raw:
+                nasa=raw.convert("RGB")
+            with Image.open(_tile_path(relief,row,col)) as raw:
+                physical=raw.convert("RGB").resize((TILE,TILE),Image.Resampling.BICUBIC)
+            assert nasa.size==(TILE,TILE)
+            lat=75-row*30
+            lon=-165+col*30
+            mask=ocean_mask_fast(data_dir,lat,lon,(TILE,TILE),30*111.195,
+                                 lon_span_override=30)
+            # January 2004 is the historical austral-summer source, not an
+            # observation of present snow conditions.
+            result=_editorial_pixels(nasa,physical,mask)
+            result.save(_tile_path(folder,row,col),"JPEG",quality=95,subsampling=0)
+    info={"source_name":"NASA BMNG January 2004 + Natural Earth I, editorial v1",
+          "width":WORLD_WIDTH,"height":WORLD_HEIGHT,"tile_size":TILE,
+          "nasa_manifest_sha256":sha256((source/"manifest.json").read_bytes()).hexdigest(),
+          "relief_manifest_sha256":sha256((relief/"manifest.json").read_bytes()).hexdigest(),
+          "projection":"World equirectangular -180..180,90..-90"}
+    (folder/"manifest.json").write_text(json.dumps(info),encoding="utf-8")
+    assert editorial_ready(root)
+    print("Atlas editorial precalculado: 72 teselas auténticas",flush=True)
+    return folder
+
+
 def offline_reference_background(data_dir, lat, lon, size, span_km, style):
     # Bounded reusable background cache; never cache overlays/epicenter labels.
     return _render_reference_cached(
@@ -438,6 +504,10 @@ def _render_reference_cached(data_dir, lat, lon, size, span_km, style):
     from coastline_mask import ocean_mask
     from time import perf_counter
     started=perf_counter()
+    if style=="sentinel_2016" and editorial_ready(data_dir):
+        result=_tiled_world_background(Path(data_dir)/"editorial_v1",lat,lon,size,span_km)
+        print(f'MAPAS_FONDO atlas_editorial={perf_counter()-started:.3f}s',flush=True)
+        return result
     physical = raster_background(data_dir, lat, lon, size, span_km,
                                  style="natural_i").convert("RGB")
     relief_done=perf_counter()

@@ -11,7 +11,7 @@ import shapefile
 from PIL import Image, ImageDraw, ImageFilter
 
 
-def ocean_mask_fast(data_dir, lat, lon, size, span_km):
+def ocean_mask_fast(data_dir, lat, lon, size, span_km, *, lon_span_override=None):
     w,h=map(int,size)
     if w<=0 or h<=0 or not 0<span_km<=4500:
         raise ValueError("Extensión de costas no admitida")
@@ -23,6 +23,10 @@ def ocean_mask_fast(data_dir, lat, lon, size, span_km):
         raise FileNotFoundError("No existe el atlas costero Natural Earth")
     lat_span=span_km/111.195
     lon_span=min(359.8,lat_span*w/h/max(.08,math.cos(math.radians(lat))))
+    if lon_span_override is not None:
+        lon_span=float(lon_span_override)
+        if not 0<lon_span<=360:
+            raise ValueError("Extensión longitudinal inválida")
     west=lon-lon_span/2
     north=lat+lat_span/2
     south=max(-90,lat-lat_span/2)

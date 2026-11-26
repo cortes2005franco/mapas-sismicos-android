@@ -73,3 +73,45 @@ def test_android_exposes_only_one_real_style():
     assert UI_STYLES["sentinel_2016"]==STYLES["sentinel_2016"]
     from pathlib import Path
     assert "tuple(UI_STYLES.values())" in (Path(__file__).resolve().parents[1]/"main.py").read_text()
+
+
+def test_editorial_catalog_projection_and_zoom(tmp_path):
+    from android_editorial_labels import visible_rows,draw_labels,spans
+    from PIL import ImageDraw
+    folder=tmp_path/"cities"
+    folder.mkdir()
+    with sqlite3.connect(str(folder/"geonames_fast.sqlite3")) as con:
+        con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+        con.executemany("INSERT INTO editorial VALUES (?,?,?,?,?,?,?,?,?)",[
+            ("1","Copiapó",-27.36,-70.33,150000,"CL","03","PPLA",2),
+            ("2","Caldera",-27.07,-70.82,16000,"CL","03","PPL",1),
+            ("3","Sydney",-33.86,151.2,5000000,"AU","NSW","PPLA",2),
+            ("4","Date line",-27.3,-179.9,10000,"XX","01","PPLA",2)])
+    assert [r[0] for r in visible_rows(tmp_path,-27.36,-70.33,2160,2700,2800)]==["Copiapó","Caldera"]
+    assert [r[0] for r in visible_rows(tmp_path,-27.36,-70.33,2160,2700,6000)]==["Copiapó"]
+    assert [r[0] for r in visible_rows(tmp_path,-27.3,179.9,2160,2700,450)]==["Date line"]
+    img=Image.new("RGBA",(2160,2700))
+    shown=draw_labels(ImageDraw.Draw(img),tmp_path,2160,2700,-27.36,-70.33,2800)
+    assert shown==["Copiapó","Caldera"]
+    assert img.getpixel((1080,1350))!=(0,0,0,0)
+
+
+def test_editorial_curated_regions_complete():
+    from android_editorial_labels import CHILE
+    assert len(CHILE)==16
+    assert CHILE["03"]==("Copiapó","Caldera","Diego de Almagro","Vallenar")
+    assert {"Los Vilos","Illapel","Ovalle"}<=set(CHILE["04"])
+    assert "Los Andes" in CHILE["05"]
+
+
+def test_editorial_raster_uses_true_mask_and_keeps_resolution():
+    from offline_reference_palette import _editorial_pixels
+    nasa=Image.new("RGB",(120,150),(155,117,70))
+    physical=Image.new("RGB",nasa.size,(100,170,190))
+    mask=Image.new("L",nasa.size,0)
+    mask.paste(255,(60,0,120,150))
+    out=_editorial_pixels(nasa,physical,mask)
+    assert out.size==nasa.size
+    land,sea=out.getpixel((15,75)),out.getpixel((100,75))
+    assert land[0]>land[1]>land[2]
+    assert sea[2]>sea[1]>sea[0]

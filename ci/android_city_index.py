@@ -51,6 +51,8 @@ def build_index(data_dir,app_root):
             con.execute("INSERT INTO meta VALUES ('schema','1')")
             con.execute("INSERT INTO meta VALUES ('source','GeoNames cities1000 deduplicado con motor PC')")
             con.execute("INSERT INTO meta VALUES ('count',?)",(str(len(rows)),))
+            from android_editorial_labels import build_editorial
+            build_editorial(con,root/"cities")
         with sqlite3.connect(f"file:{tmp}?mode=ro",uri=True) as con:
             assert con.execute("PRAGMA quick_check").fetchone()[0]=="ok"
             assert con.execute("SELECT count(*) FROM cities").fetchone()[0]==len(rows)

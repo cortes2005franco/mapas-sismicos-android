@@ -35,7 +35,7 @@ def patch():
         'estado inicial sin solicitud de descarga')
     s=replace(s,
         "        self.res=Spinner(text='2160 × 2700',values=RES_TEXT,size_hint_y=None,height=dp(49))",
-        "        self.res=Spinner(text=('1080 × 1350' if '1080 × 1350' in RES_TEXT else RES_TEXT[0]),values=RES_TEXT,size_hint_y=None,height=dp(49))",
+        "        self.res=Spinner(text='2160 × 2700',values=tuple(x for x in RES_TEXT if x in ('1080 × 1350','2160 × 2700')),size_hint_y=None,height=dp(49))",
         'salida predeterminada 1080 para acelerar; 2160 sigue disponible')
     s=replace(s,
         "        def action():\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
@@ -55,10 +55,12 @@ REQUIRED_BASE_LAYERS=('land','countries','country_areas','lakes','marine','citie
 _READY_DATA=set()
 
 def base_ready(data_dir):
-    from offline_reference_palette import atlas_ready
+    from offline_reference_palette import atlas_ready,editorial_ready
     from android_fast_relief import relief_ready
+    from android_editorial_labels import ready as editorial_labels_ready
     return (all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
             and atlas_ready(data_dir) and relief_ready(data_dir)
+            and editorial_ready(data_dir) and editorial_labels_ready(data_dir)
             and (Path(data_dir)/'cities'/'geonames_fast.sqlite3').is_file())
 
 def ensure_cartography(data_dir,status=None):
@@ -80,13 +82,16 @@ def ensure_cartography(data_dir,status=None):
             suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt','.png','.sqlite3'}
             for index, entry in enumerate(entries,1):
                 parts=Path(entry.filename).parts
-                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast')
+                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast','editorial_v1')
                     or Path(parts[1]).name!=parts[1]
                     or Path(parts[1]).suffix.lower() not in (suffixes | {'.json'})):
                     raise ValueError('Archivo inesperado en el atlas: '+entry.filename)
                 output=dest/parts[0]/parts[1]
                 if output.is_file() and output.stat().st_size==entry.file_size:
-                    continue
+                    if output.name!='geonames_fast.sqlite3':
+                        continue
+                    from android_editorial_labels import ready as labels_ready
+                    if labels_ready(dest): continue
                 output.parent.mkdir(parents=True,exist_ok=True)
                 temporary=output.with_name(output.name+'.part')
                 try:
@@ -157,6 +162,32 @@ def _check_atlas(app,engine,Image):
         print(f'MAPAS_PERF_NATIVO_3K segundos={perf_counter()-started:.3f}',flush=True)
     finally:
         target.unlink(missing_ok=True)
+    from android_editorial_labels import visible_rows,ready as labels_ready
+    from offline_reference_palette import editorial_ready
+    assert labels_ready(app.data_dir) and editorial_ready(app.data_dir)
+    near=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,2800)
+    far=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,6000)
+    near_names={r[0] for r in near}
+    assert {'Copiapó','Caldera','Diego de Almagro','Vallenar','La Serena','Ovalle','Illapel','Los Vilos','Valparaíso','Los Andes'}<=near_names,near_names
+    assert {'Copiapó','La Serena','Valparaíso','Santiago'}<={r[0] for r in far}
+    assert all(r[-1]>=2 for r in far)
+    world=visible_rows(app.data_dir,-33.9,148.5,2160,2700,2800)
+    assert {'Canberra','Sydney','Melbourne'}<={r[0] for r in world}
+    assert sum(1 for r in world if r[-1]>=2)>=3
+    # Distinct real 2K request, not an exact-repeat cache hit. Include PNG
+    # decoding/thumbnail to measure the same user-visible path.
+    target=Path(app.user_data_dir)/'editorial_nativo_2k.png'
+    started=perf_counter()
+    try:
+        result=engine.generate(-28.02,-70.06,resolution=(2160,2700),span_km=2800,
+                               style='sentinel_2016',output=target)
+        with Image.open(result) as im:
+            assert im.format=='PNG' and im.size==(2160,2700)
+            im.thumbnail((750,1100),Image.Resampling.BILINEAR)
+        elapsed=perf_counter()-started
+        print(f'MAPAS_PERF_EDITORIAL_2K segundos={elapsed:.3f} objetivo_5s={elapsed<=5}',flush=True)
+    finally:
+        target.unlink(missing_ok=True)
     for style in ('sentinel_2016','sentinel_maps'):
         target=Path(app.user_data_dir)/('atlas_'+style+'.png')
         try:
@@ -224,6 +255,7 @@ def _check_report_coordinates():
 
     shutil.copyfile('ci/offline_reference_palette.py', ROOT/'offline_reference_palette.py')
     shutil.copyfile('ci/android_fast_relief.py', ROOT/'android_fast_relief.py')
+    shutil.copyfile('ci/android_editorial_labels.py',ROOT/'android_editorial_labels.py')
     shutil.copyfile('ci/android_coord_text.py', ROOT/'mobile_coord_text.py')
     shutil.copyfile('ci/android_fast_coast.py', ROOT/'android_fast_coast.py')
     shutil.copyfile('ci/android_country_borders.py',ROOT/'android_country_borders.py')
@@ -374,7 +406,7 @@ def _check_report_coordinates():
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
-    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_country_borders.py','android_fast_coast.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_palette_world.py','tests/test_android_borders.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
+    for item in ('main.py','mobile_data.py','mobile_coords.py','mobile_coord_text.py','android_country_borders.py','android_editorial_labels.py','android_fast_coast.py','raster_map.py','android_fast_relief.py','android_runtime_check.py','map_styles.py','offline_reference_palette.py','continental.py','marine_labels.py','engine.py','tests/test_android_offline_palette.py','tests/test_android_coord_text.py','tests/test_android_palette_world.py','tests/test_android_borders.py','tests/test_one_time_cache_v15.py','tests/test_sentinel_world_v16.py','tests/test_maps_palette.py','tests/test_palette_reference_v36.py'):
         py_compile.compile(str(ROOT/item),doraise=True)
     print('Android: mapa fisico offline, estilos de referencia sin internet y pruebas geograficas reales')
 
@@ -387,7 +419,7 @@ def bundle():
         if not ready(folder,key):
             raise RuntimeError('Falta capa geográfica: '+key)
     from nasa_world_bundle import bundle_nasa_world
-    from offline_reference_palette import atlas_ready
+    from offline_reference_palette import atlas_ready,prepare_editorial,editorial_ready
     from android_fast_relief import prepare_relief, relief_ready
     from android_city_index import build_index
     build_index(folder,ROOT)
@@ -396,6 +428,8 @@ def bundle():
     nasa_dir=ROOT/'satellite_world'
     bundle_nasa_world(nasa_dir)
     assert atlas_ready(ROOT), 'Falta cartografía NASA auténtica mundial'
+    editorial_dir=prepare_editorial(ROOT,folder)
+    assert editorial_ready(ROOT), 'Atlas editorial auténtico incompleto'
     count=0
     with ZipFile(ARCHIVE,'w',ZIP_DEFLATED,compresslevel=3,allowZip64=True) as atlas:
         for key in NEEDED:
@@ -413,6 +447,11 @@ def bundle():
                 atlas.write(file,f'relief_fast/{file.name}',
                             compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
                 count+=1
+        for file in sorted(editorial_dir.iterdir()):
+            if file.is_file() and file.suffix.lower() in ('.jpg','.json'):
+                atlas.write(file,f'editorial_v1/{file.name}',
+                            compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
+                count+=1
     with ZipFile(ARCHIVE) as check:
         assert count>=15+2*(72+1),'Atlas completo: capas reales, NASA y Natural Earth'
         assert all(any(x.startswith(key+'/') for x in check.namelist()) for key in NEEDED)
@@ -421,10 +460,13 @@ def bundle():
         assert len([n for n in check.namelist() if n.startswith('relief_fast/ne_relief_r') and n.endswith('.jpg')])==72
         assert 'cities/geonames_fast.sqlite3' in check.namelist()
         assert 'relief_fast/manifest.json' in check.namelist()
+        assert 'editorial_v1/manifest.json' in check.namelist()
+        assert len([n for n in check.namelist() if n.startswith('editorial_v1/ed_r') and n.endswith('.jpg')])==72
     assert 'json,zip' in (ROOT/'buildozer.spec').read_text(encoding='utf-8')
     print('Cartografía original incluida:',count,'archivos;',round(ARCHIVE.stat().st_size/1048576,1),'MiB')
     shutil.rmtree(folder)
     shutil.rmtree(nasa_dir)
+    shutil.rmtree(editorial_dir)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
