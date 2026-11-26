@@ -123,7 +123,9 @@ def _editorial_engine(source):
     anchor=[i for i,n in enumerate(generate.body)
             if isinstance(n,ast.Assign) and isinstance(n.value,ast.Call)
             and isinstance(n.value.func,ast.Attribute)
-            and n.value.func.attr=="alpha_composite"]
+            and n.value.func.attr=="alpha_composite"
+            and any(isinstance(c,ast.Call) and isinstance(c.func,ast.Name)
+                    and c.func.id=="overlay_borders" for c in ast.walk(n.value))]
     assert len(anchor)==1,anchor
     patch=ast.parse("from android_editorial_labels import ready as _editorial_ready, draw_labels as _draw_editorial\n"
                     "_editorial_labels_enabled=_editorial_ready(DATA)\n"
