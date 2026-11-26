@@ -351,7 +351,8 @@ def _coast_edges(mask, block=256):
     return result
 
 
-def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None):
+def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None,
+                         confirm_lakes=False):
     """Reproduce the reference's BLUE/VEGETATION/ROCK palette WORLDWIDE.
 
     Calibrated against the new reference and the actual Android screenshot:
@@ -400,6 +401,19 @@ def recolor_physical_map(base, water_mask, style, *, sea_source=None, view=None)
             [min(255,max(0,v-7)*15) for v in range(256)]),
         ImageChops.subtract(wg,wr).point(
             [min(255,max(0,v-9)*13) for v in range(256)]))
+    if confirm_lakes:
+        # The two genuine rasters are resampled from different resolutions.
+        # A blue physical-relief pixel alone is not evidence of an inland
+        # lake: it may straddle a coast or be a mismatch in land coloring.
+        # Require independent water-like color in the NASA land source.
+        # The geographic sea mask remains authoritative for ocean pixels.
+        nr,ng,nb=land_source.split()
+        confirmed=ImageChops.multiply(
+            ImageChops.subtract(nb,ng).point(
+                [min(255,max(0,v-5)*20) for v in range(256)]),
+            ImageChops.subtract(ng,nr).point(
+                [min(255,max(0,v-5)*20) for v in range(256)]))
+        lake_mask=ImageChops.multiply(lake_mask,confirmed)
     land.paste(Image.composite(lake,land.crop(land_box),lake_mask),land_box[:2])
     if high_mask==0:
         return land
@@ -439,7 +453,8 @@ def _editorial_pixels(nasa,physical,mask):
     # A distinct Instagram palette: bright sunlit sand, richer vegetation,
     # dark petrol-blue seas with turquoise relief. Only genuine source pixels
     # and geographic water masks participate. No generative texture.
-    base=recolor_physical_map(nasa,mask,"sentinel_2016",sea_source=physical)
+    base=recolor_physical_map(nasa,mask,"sentinel_2016",sea_source=physical,
+                              confirm_lakes=True)
     land=ImageEnhance.Color(base).enhance(1.16)
     land=ImageEnhance.Contrast(land).enhance(1.08)
     land=ImageEnhance.Sharpness(land).enhance(1.35)

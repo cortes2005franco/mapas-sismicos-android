@@ -115,3 +115,18 @@ def test_editorial_raster_uses_true_mask_and_keeps_resolution():
     land,sea=out.getpixel((15,75)),out.getpixel((100,75))
     assert land[0]>land[1]>land[2]
     assert sea[2]>sea[1]>sea[0]
+
+
+def test_editorial_lake_color_requires_agreement_of_both_real_sources():
+    from offline_reference_palette import recolor_physical_map
+    nasa=Image.new("RGB",(3,1))
+    nasa.putdata([(155,117,70),(40,100,170),(155,117,70)])
+    physical=Image.new("RGB",nasa.size,(100,170,190))
+    mask=Image.new("L",nasa.size,0)
+    mask.putpixel((2,0),255)
+    out=recolor_physical_map(nasa,mask,"sentinel_2016",sea_source=physical,
+                            confirm_lakes=True)
+    desert,lake,sea=list(out.getdata())
+    assert desert[0]>desert[1]>desert[2],desert
+    assert lake[2]>lake[1]>lake[0],lake
+    assert sea[2]>sea[1]>sea[0],sea
