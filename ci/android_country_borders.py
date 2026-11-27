@@ -22,8 +22,7 @@ def overlay_borders(data_dir, lat, lon, size, span_km):
     overlay=Image.new("RGBA",(w,h),(0,0,0,0))
     folder=Path(data_dir)/"countries"
     filename=_shape_path(str(folder))
-    if filename is None:
-        return overlay
+
     if not (w>0 and h>0 and -90<=lat<=90 and -180<=lon<=180 and span_km>0):
         raise ValueError("Vista geográfica inválida")
     lat_span=span_km/111.195
@@ -38,6 +37,10 @@ def overlay_borders(data_dir, lat, lon, size, span_km):
     # of nationality, at all resolutions and zoom levels.
     width=max(1,round(w/1080*1.5))
     draw=ImageDraw.Draw(overlay)
+    from android_region_borders import draw_regions
+    draw_regions(draw,data_dir,lat,lon,(w,h),span_km)
+    if filename is None:
+        return overlay
     with shapefile.Reader(filename,encoding="utf-8") as reader:
         for shift in (-360,0,360):
             search=(west-shift,south,west+lon_span-shift,north_clip)

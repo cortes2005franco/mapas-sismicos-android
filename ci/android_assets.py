@@ -35,8 +35,8 @@ def patch():
         'estado inicial sin solicitud de descarga')
     s=replace(s,
         "        self.res=Spinner(text='2160 × 2700',values=RES_TEXT,size_hint_y=None,height=dp(49))",
-        "        self.res=Spinner(text='2160 × 2700',values=tuple(x for x in RES_TEXT if x in ('1080 × 1350','2160 × 2700')),size_hint_y=None,height=dp(49))",
-        'salida predeterminada 1080 para acelerar; 2160 sigue disponible')
+        "        self.res=Spinner(text='2160 × 2700',values=('2160 × 2700',),size_hint_y=None,height=dp(49))",
+        'única resolución visible 2K')
     s=replace(s,
         "        def action():\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
         "        def action():\n            from mobile_data import ensure_cartography\n            ensure_cartography(self.data_dir,self._status)\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
@@ -58,7 +58,8 @@ def base_ready(data_dir):
     from offline_reference_palette import atlas_ready,editorial_ready
     from android_fast_relief import relief_ready
     from android_editorial_labels import ready as editorial_labels_ready
-    return (all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
+    from android_region_borders import ready as regional_ready
+    return (regional_ready(data_dir) and all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
             and atlas_ready(data_dir) and relief_ready(data_dir)
             and editorial_ready(data_dir) and editorial_labels_ready(data_dir)
             and (Path(data_dir)/'cities'/'geonames_fast.sqlite3').is_file())
@@ -82,7 +83,7 @@ def ensure_cartography(data_dir,status=None):
             suffixes={'.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt','.png','.sqlite3'}
             for index, entry in enumerate(entries,1):
                 parts=Path(entry.filename).parts
-                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast','editorial_v1')
+                if (len(parts)!=2 or parts[0] not in (*REQUIRED_BASE_LAYERS,'satellite_world','relief_fast','editorial_v1','admin1')
                     or Path(parts[1]).name!=parts[1]
                     or Path(parts[1]).suffix.lower() not in (suffixes | {'.json'})):
                     raise ValueError('Archivo inesperado en el atlas: '+entry.filename)
@@ -150,6 +151,7 @@ def _check_atlas(app,engine,Image):
     # Generate legacy compatibility styles at Peru/Chile location using genuine atlas.
     from mobile_style_names import UI_STYLES
     assert tuple(UI_STYLES)==('sentinel_2016',)
+    assert tuple(app.res.values)==('2160 × 2700',) and app.res.text=='2160 × 2700'
     from time import perf_counter
     target=Path(app.user_data_dir)/'atlas_nativo_3k.png'
     started=perf_counter()
@@ -168,12 +170,32 @@ def _check_atlas(app,engine,Image):
     near=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,2800)
     far=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,6000)
     near_names={r[0] for r in near}
-    assert {'Copiapó','Caldera','Diego de Almagro','Vallenar','La Serena','Ovalle','Illapel','Los Vilos','Valparaíso','Los Andes'}<=near_names,near_names
+    assert {'Copiapó','Caldera','Vallenar','Huasco','La Serena','Ovalle','Illapel','Los Vilos','Valparaíso','Los Andes'}<=near_names,near_names
+    assert not {'Diego de Almagro','Coquimbo','San Felipe','Quillota','Viña del Mar'} & near_names
     assert {'Copiapó','La Serena','Valparaíso','Santiago'}<={r[0] for r in far}
-    assert all(r[-1]>=2 for r in far)
+    from android_editorial_labels import MANUAL
+    assert {'Caldera','Huasco','Los Vilos'}<={r[0] for r in far}
+    assert all(r[0] in MANUAL for r in far if r[4]=='CL')
+    with sqlite3.connect(str(db)) as con:
+        assert {r[0] for r in con.execute("SELECT name FROM editorial WHERE country='CL'")}==MANUAL
+        assert con.execute("SELECT count(*) FROM editorial WHERE name='Villa Las Estrellas'").fetchone()[0]==1
+        assert con.execute("SELECT count(*) FROM editorial WHERE name='Tacna' AND country='PE'").fetchone()[0]==1
+        assert con.execute("SELECT count(*) FROM editorial WHERE country NOT IN ('CL','AQ') AND feature NOT IN ('PPLA','PPLC')").fetchone()[0]==0
     world=visible_rows(app.data_dir,-33.9,148.5,2160,2700,2800)
     assert {'Canberra','Sydney','Melbourne'}<={r[0] for r in world}
+    assert all(r[6] in ('PPLA','PPLC') for r in world)
     assert sum(1 for r in world if r[-1]>=2)>=3
+    from android_region_borders import ready as regions_ready,draw_regions
+    from PIL import ImageDraw
+    assert regions_ready(app.data_dir)
+    for center in ((-27.36,-70.33),(-33.9,148.5)):
+        regional=Image.new('RGBA',(360,450))
+        assert draw_regions(ImageDraw.Draw(regional),app.data_dir,*center,(360,450),900)>0
+        assert regional.getbbox() is not None
+    from marine_labels import render_marine_labels
+    marine=Image.new('RGB',(2160,2700))
+    drake=render_marine_labels(ImageDraw.Draw(marine),app.data_dir,-58,-65,(2160,2700),2800)
+    assert any(name=='Paso Drake' for name,_,_ in drake),drake
     # Distinct real 2K request, not an exact-repeat cache hit. Include PNG
     # decoding/thumbnail to measure the same user-visible path.
     target=Path(app.user_data_dir)/'editorial_nativo_2k.png'
@@ -285,6 +307,7 @@ def _check_report_coordinates():
     shutil.copyfile('ci/android_coord_text.py', ROOT/'mobile_coord_text.py')
     shutil.copyfile('ci/android_fast_coast.py', ROOT/'android_fast_coast.py')
     shutil.copyfile('ci/android_country_borders.py',ROOT/'android_country_borders.py')
+    shutil.copyfile('ci/android_region_borders.py',ROOT/'android_region_borders.py')
     # Bundle the same redistributable DejaVu Bold used on Linux Mint.
     # Android's system font paths vary and can silently fall back to 8px text.
     font=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')
@@ -320,7 +343,19 @@ def _check_report_coordinates():
     old_marine="font_path='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'"
     new_marine="font_path=str(Path(__file__).resolve().parent/'assets'/'DejaVuSans.ttf')"
     assert body.count(old_marine)==1, 'Marine font loader changed'
-    marine.write_text(body.replace(old_marine,new_marine),encoding='utf-8')
+    body=body.replace(old_marine,new_marine)
+    # Marine names use actual Natural Earth polygons, not city markers.
+    body=replace(body,"            if not spanish:continue",
+        "            if 'drake' in str(english).casefold() or 'drake' in str(spanish).casefold():\n"
+        "                spanish='Paso Drake'\n"
+        "            if not spanish:continue","Paso Drake en español")
+    body=replace(body,"                    if screen_fraction<.035:continue",
+        "                    if screen_fraction < (.001 if name=='Paso Drake' else .035):continue",
+        "priorizar el paso marítimo visible")
+    body=replace(body,"    potential.sort(key=lambda a:(-min(1,a[3]),a[1]))",
+        "    potential.sort(key=lambda a:(a[0]!='Paso Drake',-min(1,a[3]),a[1]))",
+        "prioridad Paso Drake")
+    marine.write_text(body,encoding='utf-8')
     assert matched>=1, 'City font loader changed; inspect font embedding'
 
 
@@ -428,7 +463,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.3.1','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.0','version APK')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
@@ -448,6 +483,9 @@ def bundle():
     from offline_reference_palette import atlas_ready,prepare_editorial,editorial_ready
     from android_fast_relief import prepare_relief, relief_ready
     from android_city_index import build_index
+    from android_region_borders import prepare as prepare_regions,ready as regional_ready
+    region_dir=prepare_regions(folder)
+    assert regional_ready(folder)
     build_index(folder,ROOT)
     prepare_relief(folder)
     assert relief_ready(folder), 'No se pudo preparar relieve Natural Earth real'
@@ -463,6 +501,10 @@ def bundle():
                 if file.is_file() and file.suffix.lower() in ('.shp','.shx','.dbf','.prj','.cpg','.tif','.tiff','.jpg','.jpeg','.txt','.sqlite3'):
                     atlas.write(file,f'{key}/{file.name}')
                     count+=1
+        for file in sorted(region_dir.iterdir()):
+            if file.is_file() and file.suffix.lower()=='.sqlite3':
+                atlas.write(file,f'admin1/{file.name}')
+                count+=1
         for file in sorted(nasa_dir.iterdir()):
             if file.is_file() and file.suffix.lower() in ('.jpg','.json'):
                 atlas.write(file,f'satellite_world/{file.name}',
@@ -485,6 +527,7 @@ def bundle():
         assert len([n for n in check.namelist() if n.startswith('satellite_world/bmng_200401_r') and n.endswith('.jpg')])==72
         assert len([n for n in check.namelist() if n.startswith('relief_fast/ne_relief_r') and n.endswith('.jpg')])==72
         assert 'cities/geonames_fast.sqlite3' in check.namelist()
+        assert 'admin1/ne_admin1_v1.sqlite3' in check.namelist()
         assert 'relief_fast/manifest.json' in check.namelist()
         assert 'editorial_v1/manifest.json' in check.namelist()
         assert len([n for n in check.namelist() if n.startswith('editorial_v1/ed_r') and n.endswith('.jpg')])==72

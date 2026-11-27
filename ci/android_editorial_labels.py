@@ -5,102 +5,149 @@ import math
 import sqlite3
 import unicodedata
 
-# All 16 Chilean regions. First entry is the administrative capital.
+# Exact editorial selection requested by the user. Chile is a whitelist,
+# not a list of suggestions. No automatic Chilean towns may enter the map.
+# Latitude bounds only disambiguate names; never create map coordinates.
 CHILE={
-"15":("Arica","Putre"),
-"01":("Iquique","Alto Hospicio","Pozo Almonte"),
-"02":("Antofagasta","Calama","Tocopilla","Taltal","Mejillones"),
-"03":("Copiapó","Caldera","Diego de Almagro","Vallenar"),
-"04":("La Serena","Coquimbo","Los Vilos","Illapel","Ovalle"),
-"05":("Valparaíso","Los Andes","San Felipe","Quillota","San Antonio","Viña del Mar"),
-"13":("Santiago","Puente Alto","Melipilla","Talagante","San Bernardo"),
-"06":("Rancagua","San Fernando","Pichilemu","Rengo","Santa Cruz"),
-"07":("Talca","Curicó","Linares","Cauquenes","Constitución"),
-"16":("Chillán","San Carlos","Bulnes","Quirihue"),
-"08":("Concepción","Los Ángeles","Lebu","Coronel","Arauco"),
-"09":("Temuco","Angol","Villarrica","Pucón"),
-"14":("Valdivia","La Unión","Río Bueno","Panguipulli"),
-"10":("Puerto Montt","Osorno","Castro","Ancud","Quellón"),
-"11":("Coyhaique","Puerto Aysén","Chile Chico","Cochrane"),
-"12":("Punta Arenas","Puerto Natales","Porvenir","Puerto Williams"),
+"Arica y Parinacota":((-19,-17),("Arica",)),
+"Tarapacá":((-21.8,-18.9),("Pisagua","Iquique","Pica")),
+"Antofagasta":((-26,-21.5),("Tocopilla","Calama","Antofagasta","Taltal")),
+"Atacama":((-29.5,-25.5),("Caldera","Copiapó","Vallenar","Huasco")),
+"Coquimbo":((-32.5,-29),("La Serena","Ovalle","Illapel","Los Vilos")),
+"Valparaíso":((-34,-31.5),("La Ligua","Valparaíso","Los Andes","San Antonio")),
+"Metropolitana":((-34,-32.8),("Santiago",)),
+"O’Higgins":((-35,-33.5),("Rancagua","Pichilemu")),
+"Maule":((-36.6,-34.5),("Curicó","Talca","Constitución","Cauquenes")),
+"Ñuble":((-37,-35.9),("Chillán",)),
+"Biobío":((-38.7,-36.2),("Concepción","Los Ángeles","Lebu","Tirúa")),
+"Araucanía":((-39.5,-37.5),("Temuco",)),
+"Los Ríos":((-40.5,-39),("Valdivia",)),
+"Los Lagos":((-44,-40),("Osorno","Puerto Montt","Ancud","Chaitén")),
+"Aysén":((-49,-44),("Puerto Aysén","Cochrane","Tortel")),
+"Magallanes":((-56,-48.5),("Puerto Edén","Puerto Natales","Punta Arenas","Puerto Williams")),
 }
-ALIASES={"Coyhaique":("Coihaique",),"Puerto Aysén":("Puerto Aisén","Puerto Aisen"),
-         "Puerto Natales":("Natales",),"Diego de Almagro":("Pueblo Hundido",)}
+MANUAL=frozenset(n for _,names in CHILE.values() for n in names)
+MANUAL_CAPITALS=frozenset(("Arica","Iquique","Antofagasta","Copiapó","La Serena",
+ "Valparaíso","Santiago","Rancagua","Talca","Chillán","Concepción","Temuco",
+ "Valdivia","Puerto Montt","Punta Arenas","Tacna"))
+ALIASES={"Puerto Aysén":("Puerto Aisén","Puerto Aisen","Aysén","Aisén"),
+ "Puerto Natales":("Natales",),"Tortel":("Caleta Tortel","Pueblo de Caleta Tortel"),
+ "Puerto Edén":("Villa Puerto Edén",),"Santiago":("Santiago de Chile",),
+ "Pisagua":("Puerto Pisagua",),"Chaitén":("Chaiten",)}
+SPECIAL_IDS={"Pisagua":"3875795","Tortel":"3869485","Puerto Edén":"3892075",
+             "Villa Las Estrellas":"9072762"}
+# Verified GeoNames-linked settlement coordinates, not fabricated points.
+# Source: geonames.org/9072762; mapcarta.com/es/Villa_Las_Estrellas.
+# Country AQ is geographical, not a claim of sovereignty.
+VILLA=("9072762","Villa Las Estrellas",-62.2004,-58.9654,80,"AQ","","PPL")
 CAPITAL={"PPLC","PPLA"}
-SCHEMA="editorial_v1"
+SCHEMA="editorial_v2_manual"
 def norm(value):
     return "".join(c for c in unicodedata.normalize("NFKD",value.casefold())
                    if not unicodedata.combining(c)).strip()
 
+def parse_rows(lines):
+    for line in lines:
+        a=line.rstrip("\n").split("\t")
+        if len(a)<19 or (a[6]!="P" and a[0] not in SPECIAL_IDS.values()):
+            continue
+        try:
+            lat,lon,pop=float(a[4]),float(a[5]),int(a[14] or 0)
+        except ValueError:
+            continue
+        if not (-90<=lat<=90 and -180<=lon<=180):
+            continue
+        yield (a[0],a[1],lat,lon,pop,a[8],a[10],a[7],a[2],a[3])
+
 def original_rows(folder):
-    # Direct official GeoNames TSV keeps administrative seats below ordinary
-    # population thresholds, including alternate spellings of Chilean cities.
     for path in sorted(Path(folder).glob("cities*.txt")):
         with path.open(encoding="utf-8") as f:
-            for line in f:
-                a=line.rstrip("\n").split("\t")
-                if len(a)<19 or a[6]!="P":
-                    continue
-                try:
-                    lat,lon,pop=float(a[4]),float(a[5]),int(a[14] or 0)
-                except ValueError:
-                    continue
-                if not (-90<=lat<=90 and -180<=lon<=180):
-                    continue
-                yield (a[0],a[1],lat,lon,pop,a[8],a[10],a[7],a[2],a[3])
+            yield from parse_rows(f)
+
+def country_rows(code):
+    """Build-time only: full Chile gazetteer, including small settlements."""
+    import io
+    from zipfile import ZipFile
+    from urllib.request import Request,urlopen
+    from time import sleep
+    url=f"https://download.geonames.org/export/dump/{code}.zip"
+    for attempt in range(3):
+        try:
+            with urlopen(Request(url,headers={"User-Agent":"MapasSismicosAndroid/0.4 (GeoNames open data)"}),timeout=90) as res:
+                raw=res.read()
+            with ZipFile(io.BytesIO(raw)) as z, z.open(code+".txt") as f:
+                return list(parse_rows(io.TextIOWrapper(f,encoding="utf-8")))
+        except (OSError,ValueError) as exc:
+            if attempt==2: raise
+            sleep(2**attempt)
+
+def choose_manual(rows):
+    """One genuine place per requested name; use explicit IDs for small ports."""
+    byid={r[0]:r for r in rows}
+    selected={}
+    for region,(limits,names) in CHILE.items():
+        for label in names:
+            keys={norm(v) for v in (label,*ALIASES.get(label,()))}
+            candidates=[r for r in rows if r[5]=="CL" and limits[0]<=r[2]<=limits[1]
+                        and -80<=r[3]<=-65 and r[7] not in {"PPLX","PPLQ","PPLH","PPLW","PPLS"}]
+            exact=[r for r in candidates if norm(r[1]) in keys or norm(r[8]) in keys]
+            matches=exact or [r for r in candidates if keys.intersection(map(norm,r[9].split(",")))]
+            special=byid.get(SPECIAL_IDS.get(label))
+            if special is not None:
+                assert special[5]=="CL" and limits[0]<=special[2]<=limits[1],(label,special)
+                row=special
+            elif matches:
+                row=max(matches,key=lambda r:(r[7] in CAPITAL,r[4],r[7]=="PPLA2"))
+            else:
+                raise ValueError(f"No se encontró la localidad solicitada {label} en {region}; no inventar coordenadas")
+            selected[label]=row
+    assert set(selected)==MANUAL
+    assert len({r[0] for r in selected.values()})==len(selected)
+    return selected
 
 def build_editorial(con,folder):
-    # Store selected rows separately, leaving the full original city index intact.
     rows=list(original_rows(folder))
     if len(rows)<30000:
         raise ValueError("GeoNames original incompleto")
     chosen={}
     def add(row,rank,label=None):
-        key=row[0]
-        item=(key,label or row[1],*row[2:8],rank)
-        if key not in chosen or chosen[key][-1]<rank or (label and chosen[key][-1]==rank):
-            chosen[key]=item
+        chosen[row[0]]=(row[0],label or row[1],*row[2:8],rank)
+    # Outside Chile only first-order administrative capitals. Select one seat
+    # per administrative division; national capitals are used when they are the
+    # sole known capital for that division, not as extra secondary cities.
     groups={}
-    cl=[r for r in rows if r[5]=="CL"]
     for r in rows:
-        if r[7] in CAPITAL:
-            add(r,3 if r[7]=="PPLC" else 2)
-        if r[5]!="CL" and r[6] and r[7] not in CAPITAL and r[7] not in {"PPLX","PPLQ","PPLH","PPLW","PPLS"}:
-            groups.setdefault((r[5],r[6]),[]).append(r)
+        if r[5] not in {"CL","AQ"} and r[7] in CAPITAL and r[5]:
+            key=(r[5],r[6]) if r[6] else (r[5],"national")
+            if r[7]=="PPLA" and not r[6]: continue
+            groups.setdefault(key,[]).append(r)
     for group in groups.values():
-        # A small, stable selection per state/region, independent of zoom:
-        # provincial seats and major populations rather than random villages.
-        group.sort(key=lambda r:(r[4],r[7]=="PPLA2",r[0]),reverse=True)
-        for r in group[:3]:
-            add(r,1)
-        seats=[r for r in group if r[7]=="PPLA2"]
-        if seats:
-            add(seats[0],1)
-    missing=[]
-    for region,names in CHILE.items():
-        for n,label in enumerate(names):
-            keys={norm(v) for v in (label,*ALIASES.get(label,()))}
-            direct=[r for r in cl if norm(r[1]) in keys or norm(r[8]) in keys]
-            matches=direct
-            if not any(r[6]==region for r in direct):
-                matches=direct+[r for r in cl if keys.intersection(map(norm,r[9].split(",")))]
-            if not matches:
-                missing.append((region,label,n))
-                continue
-            row=max(matches,key=lambda r:(r[6]==region,r[7] in CAPITAL,r[4]))
-            add(row,3 if row[7]=="PPLC" else (2 if n==0 else 1),label)
-    required={"Copiapó","Caldera","Diego de Almagro","Vallenar","Valparaíso","Los Andes",
-              "La Serena","Coquimbo","Los Vilos","Illapel","Ovalle"}
-    assert not [(r,n) for r,n,k in missing if k==0 or n in required],missing
-    if missing:
-        print("GeoNames no contiene estas localidades opcionales:",missing,flush=True)
+        row=max(group,key=lambda r:(r[7]=="PPLA",r[4],r[0]))
+        if row[5]=="PE" and norm(row[1])=="tacna":
+            add(row,4,"Tacna")
+        else:
+            add(row,2 if row[7]=="PPLA" else 3)
+    # GeoNames cities1000 may omit Pisagua, Tortel or Puerto Edén. Read the
+    # full CL file at build time; the phone only receives this compact index.
+    chile=country_rows("CL")
+    all_cl={r[0]:r for r in rows if r[5]=="CL"}
+    all_cl.update({r[0]:r for r in chile})
+    for label,row in choose_manual(list(all_cl.values())).items():
+        add(row,4 if label in MANUAL_CAPITALS else 3,label)
+    # Villa Las Estrellas is a requested Antarctic locality, not an admin seat.
+    # Use a matching GeoNames record if present, otherwise the verified source.
+    villa=next((r for r in rows if r[0]==VILLA[0]),VILLA)
+    add(villa,3,"Villa Las Estrellas")
+    assert any(x[1]=="Tacna" and x[5]=="PE" for x in chosen.values())
+    assert {x[1] for x in chosen.values() if x[5]=="CL"}==MANUAL
+    assert {x[1] for x in chosen.values() if x[5]=="AQ"}=={"Villa Las Estrellas"}
     con.execute("""CREATE TABLE editorial(
         geonameid TEXT PRIMARY KEY,name TEXT NOT NULL,lat REAL NOT NULL,lon REAL NOT NULL,
         pop INTEGER NOT NULL,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER NOT NULL)""")
     con.executemany("INSERT INTO editorial VALUES (?,?,?,?,?,?,?,?,?)",chosen.values())
     con.execute("CREATE INDEX editorial_lat_rank ON editorial(lat,rank)")
     con.execute("INSERT INTO meta VALUES ('editorial_schema',?)",(SCHEMA,))
-    print("Catálogo editorial:",len(chosen),"ciudades auténticas; Chile:",sum(r[5]=="CL" for r in chosen.values()),flush=True)
+    print("Catálogo editorial:",len(chosen),"capitales mundiales y selección manual:",len(MANUAL),"Chile + Tacna + Villa Las Estrellas",flush=True)
 
 def _db(root):
     return Path(root)/"cities"/"geonames_fast.sqlite3"
@@ -128,12 +175,12 @@ def spans(lat,w,h,span_km):
 
 def visible_rows(root,lat,lon,w,h,span_km):
     ls,os=spans(lat,w,h,span_km)
-    minimum=1 if span_km<=2800 else 2
+    # Identical candidate policy at every scale; only the viewport changes.
     with sqlite3.connect("file:"+str(_db(root))+"?mode=ro",uri=True) as con:
         rows=con.execute("""SELECT name,lat,lon,pop,country,admin1,feature,rank FROM editorial
-                            WHERE lat BETWEEN ? AND ? AND rank>=?
+                            WHERE lat BETWEEN ? AND ?
                             ORDER BY rank DESC,pop DESC,name""",
-                         (max(-90,lat-ls/2),min(90,lat+ls/2),minimum)).fetchall()
+                         (max(-90,lat-ls/2),min(90,lat+ls/2))).fetchall()
     # Antimeridian-safe and exactly the same projection as the original raster.
     seen=set()
     output=[]
@@ -159,18 +206,17 @@ def _font(size):
     return ImageFont.load_default()
 
 def draw_labels(draw,root,w,h,lat,lon,span_km):
-    """Capital-first layout. Move text only; the exact point is never moved.
+    """Whitelist-first, strictly collision-free layout at every scale.
 
-    In extremely dense maps try smaller labels and leader lines; keep capitals
-    even if there is no collision-free placement. Secondary places may overlap
-    only after all candidate positions have been tried.
+    Keep the exact geographic marker and try small, local text offsets.
+    Never force overlapping text into an overcrowded view.
     """
     ls,os=spans(lat,w,h,span_km)
     rows=visible_rows(root,lat,lon,w,h,span_km)
     # Reserve the original epicenter center and attribution strip.
     radius=w*.058
     occupied=[(w/2-radius,h/2-radius,w/2+radius,h/2+radius),(0,h-w*.014,w,h)]
-    cell=max(24,round(w/24))
+    cell=max(24,round(w/30))
     grid={}
     def cells(b):
         return [(x,y) for x in range(math.floor(b[0]/cell),math.floor(b[2]/cell)+1)
@@ -194,15 +240,14 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
     rendered=[]
     for row,x,y in points:
         name,_,_,pop,country,admin,feature,rank=row
-        size=max(12,round(w*(.016 if rank==3 else .014 if rank==2 else .0115)))
-        stroke=max(1,round(w/850))
+        size=max(13,round(w*(.012 if rank>=4 else .0105 if rank==3 else .010)))
+        stroke=max(1,round(w/1150))
         selected=None
-        fallback=None
-        for fsize in (size,max(11,round(size*.84)),max(10,round(size*.70))):
+        for fsize in (size,max(12,round(size*.86)),max(11,round(size*.74))):
             font=_font(fsize)
             tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
             tw,th=tb[2]-tb[0],tb[3]-tb[1]
-            for gap in (max(6,round(w*.005)),round(w*.016),round(w*.035),round(w*.07)):
+            for gap in (max(6,round(w*.004)),round(w*.009),round(w*.017),round(w*.027)):
                 placements=((x+gap,y-th/2),(x-gap-tw,y-th/2),(x-tw/2,y-gap-th),
                             (x-tw/2,y+gap),(x+gap,y-gap-th),(x-gap-tw,y+gap),
                             (x+gap,y+gap),(x-gap-tw,y-gap-th))
@@ -210,31 +255,24 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
                     tx=max(3,min(w-tw-3,tx))
                     ty=max(3,min(h-th-3,ty))
                     b=(tx-2,ty-2,tx+tw+2,ty+th+2)
-                    if fallback is None:
-                        fallback=(tx,ty,b,font,tb)
                     if not overlaps(b):
                         selected=(tx,ty,b,font,tb)
                         break
                 if selected: break
             if selected: break
         if selected is None:
-            # Capitals must not disappear. Chile's specifically curated cities
-            # also remain visible. Elsewhere dense secondary cities yield.
-            if rank<2 and country!="CL":
-                continue
-            selected=fallback
-        if selected is None:
             continue
         tx,ty,b,font,tb=selected
         reserve(b)
-        r=max(2,round(w*(.0027 if rank>=2 else .0018)))
-        if abs(tx-x)>w*.016 or abs(ty-y)>w*.016:
-            draw.line((x,y,max(b[0],min(x,b[2])),max(b[1],min(y,b[3]))),
-                      fill=(245,229,182,210),width=max(1,stroke))
-        draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,224,157,255) if rank>=2 else (255,255,255,255),
+        r=max(2,round(w*(.0021 if rank>=4 else .0016)))
+        # Only a short connector when the nearest edge is not next to the dot.
+        ex,ey=max(b[0],min(x,b[2])),max(b[1],min(y,b[3]))
+        if math.hypot(ex-x,ey-y)>w*.009:
+            draw.line((x,y,ex,ey),fill=(242,235,212,175),width=1)
+        draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,236,187,255) if rank>=4 else (255,255,255,255),
                      outline=(18,25,28,255),width=max(1,stroke))
         draw.text((tx-tb[0],ty-tb[1]),name,font=font,
-                  fill=(255,239,192,255) if rank>=2 else (255,255,255,255),
+                  fill=(255,242,207,255) if rank>=4 else (255,255,255,255),
                   stroke_width=stroke,stroke_fill=(12,19,24,255))
         rendered.append(name)
     # Continental country names retain their actual Natural Earth label

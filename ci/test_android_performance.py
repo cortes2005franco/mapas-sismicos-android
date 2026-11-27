@@ -83,12 +83,12 @@ def test_editorial_catalog_projection_and_zoom(tmp_path):
     with sqlite3.connect(str(folder/"geonames_fast.sqlite3")) as con:
         con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
         con.executemany("INSERT INTO editorial VALUES (?,?,?,?,?,?,?,?,?)",[
-            ("1","Copiapó",-27.36,-70.33,150000,"CL","03","PPLA",2),
-            ("2","Caldera",-27.07,-70.82,16000,"CL","03","PPL",1),
+            ("1","Copiapó",-27.36,-70.33,150000,"CL","03","PPLA",4),
+            ("2","Caldera",-27.07,-70.82,16000,"CL","03","PPL",3),
             ("3","Sydney",-33.86,151.2,5000000,"AU","NSW","PPLA",2),
             ("4","Date line",-27.3,-179.9,10000,"XX","01","PPLA",2)])
     assert [r[0] for r in visible_rows(tmp_path,-27.36,-70.33,2160,2700,2800)]==["Copiapó","Caldera"]
-    assert [r[0] for r in visible_rows(tmp_path,-27.36,-70.33,2160,2700,6000)]==["Copiapó"]
+    assert [r[0] for r in visible_rows(tmp_path,-27.36,-70.33,2160,2700,6000)]==["Copiapó","Caldera"]
     assert [r[0] for r in visible_rows(tmp_path,-27.3,179.9,2160,2700,450)]==["Date line"]
     img=Image.new("RGBA",(2160,2700))
     shown=draw_labels(ImageDraw.Draw(img),tmp_path,2160,2700,-27.36,-70.33,2800)
@@ -97,11 +97,14 @@ def test_editorial_catalog_projection_and_zoom(tmp_path):
 
 
 def test_editorial_curated_regions_complete():
-    from android_editorial_labels import CHILE
+    from android_editorial_labels import CHILE,MANUAL
     assert len(CHILE)==16
-    assert CHILE["03"]==("Copiapó","Caldera","Diego de Almagro","Vallenar")
-    assert {"Los Vilos","Illapel","Ovalle"}<=set(CHILE["04"])
-    assert "Los Andes" in CHILE["05"]
+    assert len(MANUAL)==45
+    assert {"Pisagua","Pica","Huasco","Tortel","Puerto Edén","Tirúa","Chaitén"}<=MANUAL
+    assert not {"Diego de Almagro","Coquimbo","Coyhaique","Viña del Mar","San Felipe"} & MANUAL
+    assert CHILE["Atacama"][1]==("Caldera","Copiapó","Vallenar","Huasco")
+    assert {"Los Vilos","Illapel","Ovalle"}<=set(CHILE["Coquimbo"][1])
+    assert "Los Andes" in CHILE["Valparaíso"][1]
 
 
 def test_editorial_raster_uses_true_mask_and_keeps_resolution():
@@ -172,3 +175,33 @@ def test_generate_offshore_every_view_preserves_border_contract(tmp_path,monkeyp
         assert im.getpixel((540,675))==(255,0,0)
     assert calls==(["editorial"] if editorial else
                    ["legacy-border","legacy-continental"] if span>=engine.SPAN_MIN else ["legacy-local"])
+
+
+def test_single_visible_resolution_and_no_overlapping_city_labels(tmp_path):
+    from android_editorial_labels import draw_labels
+    from PIL import ImageDraw
+    import ast
+    source=(Path(__file__).resolve().parents[1]/"main.py").read_text()
+    tree=ast.parse(source)
+    spinners=[n.value for n in ast.walk(tree) if isinstance(n,ast.Assign)
+              and any(isinstance(x,ast.Attribute) and x.attr=="res" for x in n.targets)
+              and isinstance(n.value,ast.Call)]
+    assert len(spinners)==1
+    values=next(k.value for k in spinners[0].keywords if k.arg=="values")
+    assert ast.literal_eval(values)==("2160 × 2700",)
+    folder=tmp_path/"cities";folder.mkdir()
+    with sqlite3.connect(folder/"geonames_fast.sqlite3") as con:
+        con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+        con.executemany("INSERT INTO editorial VALUES(?,?,?,?,?,?,?,?,?)",
+            [(str(i),"Capital administrativa "+str(i),-20+i*.00001,-70,1000+i,"XX",str(i),"PPLA",2) for i in range(70)])
+    class Probe:
+        def __init__(self): self.impl=ImageDraw.Draw(Image.new("RGBA",(2160,2700))); self.boxes=[]
+        def __getattr__(self,k): return getattr(self.impl,k)
+        def text(self,xy,text,**kwargs):
+            box=self.impl.textbbox(xy,text,font=kwargs["font"],stroke_width=kwargs["stroke_width"])
+            assert not any(box[0]<b[2] and box[2]>b[0] and box[1]<b[3] and box[3]>b[1] for b in self.boxes)
+            self.boxes.append(box)
+            return self.impl.text(xy,text,**kwargs)
+    draw=Probe()
+    names=draw_labels(draw,tmp_path,2160,2700,-20.5,-70.5,8500)
+    assert 0<len(names)<70
