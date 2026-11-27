@@ -19,7 +19,17 @@ def patch():
     s=p.read_text(encoding='utf-8')
     s=replace(s,
         "            if smoke:\n                def run():",
-        "            if not smoke:\n                from mobile_data import base_ready, ensure_cartography\n                if base_ready(self.data_dir):\n                    self._status('Cartografía offline lista. Genera tu mapa.')\n                else:\n                    self._run(lambda: (ensure_cartography(self.data_dir,self._status),\n                                       self._status('Cartografía offline instalada. Ya puedes generar mapas.')))\n            if smoke:\n                def run():",
+        "            if not smoke:\n"
+        "                def warm_atlas():\n"
+        "                    try:\n"
+        "                        from mobile_data import ensure_cartography\n"
+        "                        ensure_cartography(self.data_dir)\n"
+        "                        self._prepare_engine()\n"
+        "                        if not self.busy: self._status('Cartografía offline lista. Genera tu mapa.')\n"
+        "                    except Exception as exc:\n"
+        "                        print('MAPAS_PREWARM:',exc,flush=True)\n"
+        "                Clock.schedule_once(lambda dt:Thread(target=warm_atlas,daemon=True).start(),.15)\n"
+        "            if smoke:\n                def run():",
         'instalación automática')
     s=replace(s,
         "        self.download_button=button('Descargar / actualizar cartografía',self.download_base)\n"
@@ -51,21 +61,60 @@ def patch():
     s += '''
 
 # Natural Earth and GeoNames packaged with APK (source data, not mock images).
+from contextlib import contextmanager
+from threading import RLock
+_ATLAS_LOCK=RLock()
+
+@contextmanager
+def bundled_atlas(root):
+    """Read the large atlas from APK assets on demand, never at Python boot."""
+    local=Path(__file__).resolve().parent/'cartografia_base.zip'
+    if local.is_file():
+        with ZipFile(local) as z:
+            yield z
+        return
+    from jnius import autoclass
+    activity=autoclass('org.kivy.android.PythonActivity').mActivity
+    apk=Path(str(activity.getApplicationInfo().sourceDir))
+    dest=Path(root)
+    dest.mkdir(parents=True,exist_ok=True)
+    temp=dest/'cartografia_base.zip.part'
+    try:
+        with ZipFile(apk) as outer, outer.open('assets/cartografia_base.zip') as source,temp.open('wb') as target:
+            shutil.copyfileobj(source,target,1024*1024)
+        with ZipFile(temp) as inner:
+            yield inner
+    finally:
+        temp.unlink(missing_ok=True)
+
+def packaged_atlas_present():
+    local=Path(__file__).resolve().parent/'cartografia_base.zip'
+    if local.is_file(): return True
+    from jnius import autoclass
+    activity=autoclass('org.kivy.android.PythonActivity').mActivity
+    with ZipFile(str(activity.getApplicationInfo().sourceDir)) as outer:
+        return 'assets/cartografia_base.zip' in outer.namelist()
+
 REQUIRED_BASE_LAYERS=('land','countries','country_areas','lakes','marine','cities','relief')
 _READY_DATA=set()
 
 def base_ready(data_dir):
-    from offline_reference_palette import atlas_ready,editorial_ready
+    from offline_reference_palette import atlas_ready,editorial_ready,editorial_coast_ready
     from android_fast_relief import relief_ready
     from android_editorial_labels import ready as editorial_labels_ready
     from android_region_borders import ready as regional_ready
     return (regional_ready(data_dir) and all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
             and atlas_ready(data_dir) and relief_ready(data_dir)
-            and editorial_ready(data_dir) and editorial_labels_ready(data_dir)
+            and editorial_ready(data_dir) and editorial_coast_ready(data_dir)
+            and editorial_labels_ready(data_dir)
             and (Path(data_dir)/'cities'/'geonames_fast.sqlite3').is_file())
 
 def ensure_cartography(data_dir,status=None):
-    """Install offline atlas lazily and safely; use online original sources as fallback."""
+    """Single background install, safe when Generate races the warm-up."""
+    with _ATLAS_LOCK:
+        return _ensure_cartography(data_dir,status)
+
+def _ensure_cartography(data_dir,status=None):
     dest=Path(data_dir)
     key=str(dest.resolve())
     if key in _READY_DATA: return dest
@@ -73,10 +122,9 @@ def ensure_cartography(data_dir,status=None):
         _READY_DATA.add(key)
         return dest
     dest.mkdir(parents=True,exist_ok=True)
-    bundled=Path(__file__).resolve().parent/'cartografia_base.zip'
-    if bundled.is_file():
-        if status: status('Preparando mapas mundiales incluidos, por favor espera...')
-        with ZipFile(bundled) as archive:
+    if packaged_atlas_present():
+        if status: status('Preparando mapas mundiales incluidos...')
+        with bundled_atlas(dest) as archive:
             entries=[x for x in archive.infolist() if not x.is_dir()]
             if not entries or sum(x.file_size for x in entries)>2_000_000_000:
                 raise ValueError('La cartografía incorporada es inválida.')
@@ -123,12 +171,14 @@ def ensure_cartography(data_dir,status=None):
     s += '''
 
 def _check_atlas(app,engine,Image):
-    from mobile_data import base_ready,ensure_cartography
-    from offline_reference_palette import atlas_ready
-    assert (Path(__file__).resolve().parent/'cartografia_base.zip').is_file(), 'APK sin cartografía incluida'
+    from mobile_data import base_ready,ensure_cartography,packaged_atlas_present
+    from offline_reference_palette import atlas_ready,editorial_coast_ready
+    assert packaged_atlas_present(), 'APK sin cartografía incluida'
+    assert not (Path(__file__).resolve().parent/'cartografia_base.zip').is_file(), 'Atlas pesado incluido en el arranque Python'
     ensure_cartography(app.data_dir)
     assert base_ready(app.data_dir), 'Faltan capas originales Natural Earth/GeoNames'
     assert atlas_ready(app.data_dir), 'Faltan 72 teselas NASA Blue Marble verdaderas'
+    assert editorial_coast_ready(app.data_dir), 'Faltan máscaras costeras precalculadas'
     from android_fast_relief import relief_ready
     assert relief_ready(app.data_dir), 'Faltan teselas Natural Earth aceleradas'
     import sqlite3
@@ -208,6 +258,19 @@ def _check_atlas(app,engine,Image):
             im.thumbnail((750,1100),Image.Resampling.BILINEAR)
         elapsed=perf_counter()-started
         print(f'MAPAS_PERF_EDITORIAL_2K segundos={elapsed:.3f} objetivo_5s={elapsed<=5}',flush=True)
+    finally:
+        target.unlink(missing_ok=True)
+    # Actual screenshot coordinate, long view, exact 2K. Measure rather than
+    # assert a hardware-independent speed guarantee.
+    target=Path(app.user_data_dir)/'regression_chile_central.png'
+    started=perf_counter()
+    try:
+        result=engine.generate(-34.18973,-71.35548,resolution=(2160,2700),span_km=2800,
+                               style='sentinel_2016',output=target)
+        with Image.open(result) as im:
+            im.load()
+            assert im.size==(2160,2700) and im.getpixel((1080,1350))==(255,0,0)
+        print(f'MAPAS_PERF_CENTRAL_2K segundos={perf_counter()-started:.3f}',flush=True)
     finally:
         target.unlink(missing_ok=True)
     # Regression: the exact user's offshore DMS input triggered the
@@ -463,7 +526,12 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.0','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.1','version APK')
+    s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
+        'source.exclude_dirs = tests,__pycache__,data,.git\n'
+        'source.exclude_patterns = cartografia_base.zip\n'
+        'android.add_assets = cartografia_base.zip:cartografia_base.zip',
+        'atlas como asset APK sin descompresión al arrancar')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')
@@ -516,7 +584,7 @@ def bundle():
                             compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
                 count+=1
         for file in sorted(editorial_dir.iterdir()):
-            if file.is_file() and file.suffix.lower() in ('.jpg','.json'):
+            if file.is_file() and file.suffix.lower() in ('.jpg','.json','.png'):
                 atlas.write(file,f'editorial_v1/{file.name}',
                             compress_type=(ZIP_STORED if file.suffix.lower()=='.jpg' else ZIP_DEFLATED))
                 count+=1
@@ -531,6 +599,7 @@ def bundle():
         assert 'relief_fast/manifest.json' in check.namelist()
         assert 'editorial_v1/manifest.json' in check.namelist()
         assert len([n for n in check.namelist() if n.startswith('editorial_v1/ed_r') and n.endswith('.jpg')])==72
+        assert len([n for n in check.namelist() if n.startswith('editorial_v1/coast_r') and n.endswith('.png')])==72
     assert 'json,zip' in (ROOT/'buildozer.spec').read_text(encoding='utf-8')
     print('Cartografía original incluida:',count,'archivos;',round(ARCHIVE.stat().st_size/1048576,1),'MiB')
     shutil.rmtree(folder)

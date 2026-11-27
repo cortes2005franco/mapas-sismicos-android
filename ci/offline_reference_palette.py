@@ -94,7 +94,7 @@ def _manifest(folder):
 
 
 def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
-                            land_mask=None):
+                            land_mask=None, ocean_mask=False):
     """Use source-window georeferencing identical to raster_map.py.
 
     Tiles are an efficient physical storage format of one equirectangular
@@ -131,7 +131,8 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
         raise ValueError("Vista fuera de latitudes válidas.")
 
     # Polar overscan has the same no-data color as the physical map.
-    out = Image.new("RGB", (w, h), (28, 52, 84))
+    out = Image.new("L" if ocean_mask else "RGB", (w, h),
+                    255 if ocean_mask else (28, 52, 84))
     west = lon - lon_span / 2
     east = lon + lon_span / 2
     cuts = [west] + [180 + 360 * k for k in range(-2, 3)
@@ -163,7 +164,8 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
                 # the decision; partially visible/coastal tiles are unchanged.
                 if land_mask is not None and land_mask.crop((px0,py0,px1,py1)).getbbox() is None:
                     continue
-                path = _tile_path(folder, row, col)
+                path = (folder / f"coast_r{row:02d}_c{col:02d}.png"
+                        if ocean_mask else _tile_path(folder, row, col))
                 if not path.is_file():
                     raise FileNotFoundError("Falta tesela mundial auténtica: " + path.name)
                 with Image.open(path) as src:
@@ -172,7 +174,7 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
                     # and latitude source coordinates when cropping.
                     source_w, source_h = src.size
                     dest_w, dest_h = px1 - px0, py1 - py0
-                    if min(ix1-ix0, iy1-iy0) > 2 * max(dest_w, dest_h):
+                    if not ocean_mask and min(ix1-ix0, iy1-iy0) > 2 * max(dest_w, dest_h):
                         src.draft("RGB", (max(1, dest_w * 2),
                                           max(1, dest_h * 2)))
                     decoded_w, decoded_h = src.size
@@ -186,11 +188,13 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
                     )
                     if box[2]<=box[0] or box[3]<=box[1]:
                         raise ValueError("Recorte geográfico inválido")
-                    part = src.crop(box).convert("RGB")
+                    part = src.crop(box).convert("L" if ocean_mask else "RGB")
                     # High-quality bicubic resampling for the real satellite
                     # image. Keep the physical relief bilinear for speed.
                     method=(Image.Resampling.BICUBIC if folder.name in ("satellite_world","editorial_v1")
                             else Image.Resampling.BILINEAR)
+                    if ocean_mask:
+                        method=Image.Resampling.NEAREST
                     part = part.resize((dest_w, dest_h),method)
                 out.paste(part, (px0, py0))
     return out
@@ -493,6 +497,10 @@ def prepare_editorial(root,data_dir):
             # observation of present snow conditions.
             result=_editorial_pixels(nasa,physical,mask)
             result.save(_tile_path(folder,row,col),"JPEG",quality=95,subsampling=0)
+            # Reuse the identical geographic mask already computed for the
+            # palette. Lossless, tiny PNGs avoid expensive GIS on the phone.
+            mask.point([0 if v<=127 else 255 for v in range(256)]).convert("1").save(
+                folder/f"coast_r{row:02d}_c{col:02d}.png","PNG",compress_level=3)
     info={"source_name":"NASA BMNG January 2004 + Natural Earth I, editorial v1",
           "width":WORLD_WIDTH,"height":WORLD_HEIGHT,"tile_size":TILE,
           "nasa_manifest_sha256":sha256((source/"manifest.json").read_bytes()).hexdigest(),
@@ -502,6 +510,18 @@ def prepare_editorial(root,data_dir):
     assert editorial_ready(root)
     print("Atlas editorial precalculado: 72 teselas auténticas",flush=True)
     return folder
+
+
+def editorial_coast_ready(root):
+    folder=Path(root)/"editorial_v1"
+    return all((folder/f"coast_r{row:02d}_c{col:02d}.png").is_file()
+               for row in range(ROWS) for col in range(COLS))
+
+
+@lru_cache(maxsize=1)
+def editorial_ocean_mask(root,lat,lon,size,span_km):
+    return _tiled_world_background(Path(root)/"editorial_v1",lat,lon,size,span_km,
+                                   ocean_mask=True)
 
 
 def offline_reference_background(data_dir, lat, lon, size, span_km, style):

@@ -205,7 +205,7 @@ def _font(size):
             return ImageFont.truetype(str(path),size)
     return ImageFont.load_default()
 
-def draw_labels(draw,root,w,h,lat,lon,span_km):
+def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None):
     """Whitelist-first, strictly collision-free layout at every scale.
 
     Keep the exact geographic marker and try small, local text offsets.
@@ -213,9 +213,23 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
     """
     ls,os=spans(lat,w,h,span_km)
     rows=visible_rows(root,lat,lon,w,h,span_km)
-    # Reserve the original epicenter center and attribution strip.
-    radius=w*.058
+    # The actual map already has its red epicenter. Protect the solid center
+    # but permit precise city labels above it, over the thin outer rings.
+    # City coordinates and marker anchors are NEVER changed.
+    radius=w*.019
     occupied=[(w/2-radius,h/2-radius,w/2+radius,h/2+radius),(0,h-w*.014,w,h)]
+    if sea_mask is None and (Path(root)/"editorial_v1"/"coast_r00_c00.png").is_file():
+        from offline_reference_palette import editorial_ocean_mask
+        sea_mask=editorial_ocean_mask(root,lat,lon,(w,h),span_km)
+    if sea_mask is not None:
+        assert sea_mask.mode=="L" and sea_mask.size==(w,h)
+    def on_land(b):
+        if sea_mask is None:
+            return True  # legacy desktop and explicit synthetic fixtures only
+        x0,y0,x1,y1=b
+        bounds=(math.floor(x0),math.floor(y0),math.ceil(x1),math.ceil(y1))
+        # Strict: the entire text footprint, including outline, must lie on land.
+        return sea_mask.crop(bounds).getextrema()[1]<=127
     cell=max(24,round(w/30))
     grid={}
     def cells(b):
@@ -247,23 +261,23 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
             font=_font(fsize)
             tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
             tw,th=tb[2]-tb[0],tb[3]-tb[1]
-            gaps=[max(6,round(w*.004)),round(w*.009),round(w*.017),round(w*.027)]
-            # A city at the epicenter cannot fit within the ordinary local
-            # offsets: try positions outside the reserved rings instead.
-            # Only near-epicenter labels receive these longer offsets.
-            if abs(x-w/2)<radius+w*.028 and abs(y-h/2)<radius+w*.028:
-                gaps.extend(round(w*f) for f in (.045,.063,.078,.095))
+            # Every text baseline is north (above) the original point.
+            # The point stays horizontally under the label; coastal names
+            # can extend inland, but no long-distance displacement is allowed.
+            gaps=[max(6,round(w*.003)),round(w*.006),round(w*.011)]
+            if abs(x-w/2)<radius+w*.014 and abs(y-h/2)<radius+w*.014:
+                gaps.extend(round(w*f) for f in (.019,.027,.036))
             for gap in gaps:
-                placements=((x+gap,y-th/2),(x-gap-tw,y-th/2),(x-tw/2,y-gap-th),
-                            (x-tw/2,y+gap),(x+gap,y-gap-th),(x-gap-tw,y+gap),
-                            (x+gap,y+gap),(x-gap-tw,y-gap-th))
-                for tx,ty in placements:
-                    tx=max(3,min(w-tw-3,tx))
-                    ty=max(3,min(h-th-3,ty))
+                for fraction in (.5,.25,.75,.05,.95):
+                    tx=x-tw*fraction
+                    ty=y-gap-th
                     b=(tx-2,ty-2,tx+tw+2,ty+th+2)
-                    if not overlaps(b):
-                        selected=(tx,ty,b,font,tb)
-                        break
+                    if b[0]<2 or b[1]<2 or b[2]>w-2 or b[3]>h-2:
+                        continue
+                    if overlaps(b) or not on_land(b):
+                        continue
+                    selected=(tx,ty,b,font,tb)
+                    break
                 if selected: break
             if selected: break
         if selected is None:
@@ -271,15 +285,12 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
         tx,ty,b,font,tb=selected
         reserve(b)
         r=max(2,round(w*(.0021 if rank>=4 else .0016)))
-        # Only a short connector when the nearest edge is not next to the dot.
-        ex,ey=max(b[0],min(x,b[2])),max(b[1],min(y,b[3]))
-        # Never draw a city dot or connector over the central epicenter.
-        # The label can still be located outside the rings using the original
-        # point as its anchor, with the epicenter acting as the shared marker.
+        # Vertical short guide: no misleading horizontal connectors.
+        # The true red center stays visible when a city coincides with it.
         in_epicenter=math.hypot(x-w/2,y-h/2)<=radius
         if not in_epicenter:
-            if math.hypot(ex-x,ey-y)>w*.009:
-                draw.line((x,y,ex,ey),fill=(242,235,212,175),width=1)
+            if y-b[3]>w*.006:
+                draw.line((x,y,x,b[3]),fill=(242,235,212,185),width=1)
             draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,236,187,255) if rank>=4 else (255,255,255,255),
                          outline=(18,25,28,255),width=max(1,stroke))
         draw.text((tx-tb[0],ty-tb[1]),name,font=font,
@@ -301,7 +312,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
             tw,th=tb[2]-tb[0],tb[3]-tb[1]
             tx,ty=x-tw/2,y-th/2
             b=(tx-2,ty-2,tx+tw+2,ty+th+2)
-            if b[0]<2 or b[1]<2 or b[2]>w-2 or b[3]>h-2 or overlaps(b):
+            if b[0]<2 or b[1]<2 or b[2]>w-2 or b[3]>h-2 or overlaps(b) or not on_land(b):
                 continue
             draw.text((tx-tb[0],ty-tb[1]),name,font=font,fill=(235,222,191,255),
                       stroke_width=2,stroke_fill=(16,24,28,255))

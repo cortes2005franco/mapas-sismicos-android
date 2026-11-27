@@ -371,8 +371,21 @@ jobs:
             --env PIP_CONSTRAINT=/home/user/hostcwd/mapas_sismicos_android_ci_v36/ci-pip-constraints.txt \
             --workdir /home/user/hostcwd/mapas_sismicos_android_ci_v36 \
             ghcr.io/kivy/buildozer:latest android debug
-      - name: Localizar APK
-        run: test -n "$(find mapas_sismicos_android_ci_v36/bin -name '*.apk' -type f -print -quit)"
+      - name: Localizar APK y verificar atlas separado del arranque
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find mapas_sismicos_android_ci_v36/bin -name '*.apk' -type f -print -quit)"
+          test -s "$apk"
+          python3 - "$apk" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              atlas=z.getinfo('assets/cartografia_base.zip')
+              assert atlas.file_size>100_000_000
+              private=[i for i in z.infolist() if i.filename.startswith('assets/') and 'private' in i.filename]
+              assert private and all(i.file_size<100_000_000 for i in private),[(i.filename,i.file_size) for i in private]
+              print('Atlas APK separado:',atlas.file_size,'bytes; arranque Python:',[(i.filename,i.file_size) for i in private])
+          PY
       - name: Guardar APK en Release privado en borrador
         id: release
         shell: bash
@@ -431,6 +444,21 @@ jobs:
           unzip -oq mapas_sismicos_android_ci_v36.zip -d .
           # Atlas geográfico real puede necesitar unos minutos para extraerse.
           sed -i 's/seq 1 90/seq 1 360/' mapas_sismicos_android_ci_v36/ci/android_emulator_smoke.sh
+          # Real activity launch timing from adb. Also record the Python UI marker.
+          sed -i 's/adb shell am start -n/adb shell am start -W -n/' mapas_sismicos_android_ci_v36/ci/android_emulator_smoke.sh
+          cat >> mapas_sismicos_android_ci_v36/ci/android_emulator_smoke.sh <<'SH'
+          adb shell am force-stop "$PKG"
+          adb logcat -c
+          adb shell am start -W -n "$PKG/org.kivy.android.PythonActivity" | tee ci_resultados/arranque_android.txt
+          for i in $(seq 1 30); do
+            if adb logcat -d -v brief | grep 'MAPAS_UI_LISTA' > ci_resultados/interfaz_lista.txt; then
+              cat ci_resultados/interfaz_lista.txt
+              break
+            fi
+            sleep 1
+          done
+          test -s ci_resultados/interfaz_lista.txt
+          SH
       - name: Descargar APK exacta del Release en borrador
         shell: bash
         env:

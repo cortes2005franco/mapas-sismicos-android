@@ -364,6 +364,19 @@ def apply(root):
         "tiempo real en pantalla")
 
 
+    source = replace_once(source,
+        "import os\nfrom pathlib import Path",
+        "import os\nfrom time import perf_counter as _startup_clock\n"
+        "_PYTHON_START=_startup_clock()\nfrom pathlib import Path",
+        "cronómetro de arranque Python")
+    source = replace_once(source,
+        "    def on_start(self):\n",
+        "    def on_start(self):\n"
+        "        def first_frame(dt):\n"
+        "            elapsed=_startup_clock()-_PYTHON_START\n"
+        "            print(f'MAPAS_UI_LISTA python_segundos={elapsed:.3f}',flush=True)\n"
+        "        Clock.schedule_once(first_frame,0)\n",
+        "marcar interfaz disponible antes del atlas")
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 2
     main.write_text(source, encoding="utf-8")

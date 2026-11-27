@@ -206,5 +206,57 @@ def test_single_visible_resolution_and_no_overlapping_city_labels(tmp_path):
             self.boxes.append(box)
             return self.impl.text(xy,text,**kwargs)
     draw=Probe()
-    names=draw_labels(draw,tmp_path,2160,2700,-20.5,-70.5,8500)
+    names=draw_labels(draw,tmp_path,2160,2700,-30.5,-70.5,8500)
     assert 0<len(names)<70
+
+
+@pytest.mark.parametrize("span",[450,1600,2800,6000,8500])
+def test_coastal_labels_above_exact_anchor_and_never_on_water(tmp_path,span):
+    from android_editorial_labels import draw_labels,spans
+    from PIL import ImageDraw
+    from math import floor,ceil
+    w,h=2160,2700
+    lat,lon=-34.18973,-71.35548
+    ls,os=spans(lat,w,h,span)
+    # Coastal city is 10 pixels inland and north of epicenter.
+    x,y=1500,1000
+    clat=lat+(.5-y/h)*ls
+    clon=lon+(x/w-.5)*os
+    folder=tmp_path/"cities";folder.mkdir()
+    with sqlite3.connect(folder/"geonames_fast.sqlite3") as con:
+        con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+        con.execute("INSERT INTO editorial VALUES(?,?,?,?,?,?,?,?,?)",
+                    ("1","Costa",clat,clon,1000,"CL","06","PPL",4))
+    sea=Image.new("L",(w,h),255)
+    ImageDraw.Draw(sea).rectangle((1490,0,w,h),fill=0)
+    im=Image.new("RGBA",(w,h))
+    class Probe:
+        def __init__(self): self.impl=ImageDraw.Draw(im); self.boxes=[]; self.dots=[]
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,text,**kw):
+            b=self.impl.textbbox(xy,text,font=kw["font"],stroke_width=kw["stroke_width"])
+            assert b[3]<y
+            assert b[0]<=x<=b[2]
+            assert sea.crop((floor(b[0]),floor(b[1]),ceil(b[2]),ceil(b[3]))).getextrema()[1]==0
+            self.boxes.append(b)
+            return self.impl.text(xy,text,**kw)
+        def ellipse(self,b,**kw):
+            self.dots.append(((b[0]+b[2])/2,(b[1]+b[3])/2))
+            return self.impl.ellipse(b,**kw)
+    probe=Probe()
+    assert draw_labels(probe,tmp_path,w,h,lat,lon,span,sea_mask=sea)==["Costa"]
+    assert probe.dots[0]==pytest.approx((x,y),abs=1e-6)
+    assert probe.boxes
+    water=Image.new("L",(w,h),255)
+    assert draw_labels(ImageDraw.Draw(im),tmp_path,w,h,lat,lon,span,sea_mask=water)==[]
+
+
+def test_large_atlas_is_not_in_python_startup_archive():
+    root=Path(__file__).resolve().parents[1]
+    spec=(root/"buildozer.spec").read_text()
+    assert "source.exclude_patterns = cartografia_base.zip" in spec
+    assert "android.add_assets = cartografia_base.zip:cartografia_base.zip" in spec
+    source=(root/"main.py").read_text()
+    assert "MAPAS_UI_LISTA" in source
+    assert "Clock.schedule_once(lambda dt:Thread(target=warm_atlas,daemon=True).start(),.15)" in source
+    assert "from mobile_data import base_ready, ensure_cartography" not in source
