@@ -188,6 +188,32 @@ def _check_atlas(app,engine,Image):
         print(f'MAPAS_PERF_EDITORIAL_2K segundos={elapsed:.3f} objetivo_5s={elapsed<=5}',flush=True)
     finally:
         target.unlink(missing_ok=True)
+    # Regression: the exact user's offshore DMS input triggered the
+    # continental tuple-unpacking bug. Exercise the ACTUAL installed atlas
+    # in every UI scale, not merely visible_rows or isolated label functions.
+    from mobile_settings import VISTAS, parsed_coordinates, selection, RES_TEXT
+    from mobile_style_names import UI_STYLES
+    lat,lon=parsed_coordinates("44°50’S 79°52’W")
+    assert abs(lat+44.8333333333333)<1e-9
+    assert abs(lon+79.8666666666667)<1e-9
+    for label,expected_span in VISTAS:
+        span,res,style=selection(label,RES_TEXT[1],UI_STYLES['sentinel_2016'])
+        assert span==expected_span and res==(2160,2700)
+        target=Path(app.user_data_dir)/f'regression_offshore_{span}.png'
+        started=perf_counter()
+        try:
+            result=engine.generate(lat,lon,resolution=res,span_km=span,
+                                   style=style,output=target)
+            with Image.open(result) as im:
+                assert im.format=='PNG' and im.size==res
+                im.load()
+                # The exact epicenter center must remain visible.
+                pixel=im.getpixel((res[0]//2,res[1]//2))
+                assert pixel[0]>200 and pixel[1]<60 and pixel[2]<60,(span,pixel)
+            elapsed=perf_counter()-started
+            print(f'MAPAS_REGRESSION_OFFSHORE span={span} segundos={elapsed:.3f}',flush=True)
+        finally:
+            target.unlink(missing_ok=True)
     for style in ('sentinel_2016','sentinel_maps'):
         target=Path(app.user_data_dir)/('atlas_'+style+'.png')
         try:
@@ -402,7 +428,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.3.0','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.3.1','version APK')
     s=replace(s,'source.include_exts = py,png,jpg,jpeg,txt,md,json',
                   'source.include_exts = py,png,jpg,jpeg,txt,md,json,zip,ttf','inclusión ZIP y tipografía')
     p.write_text(s,encoding='utf-8')

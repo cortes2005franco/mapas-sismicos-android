@@ -4,6 +4,8 @@ from mobile_coord_text import extract_report_coordinates as extract
 
 @pytest.mark.parametrize("text,expected", [
     ("-27.3667, -70.3333", (-27.3667,-70.3333)),
+    ("44°50’S 79°52’W", (-44-50/60,-79-52/60)),
+    ("44°50'S 79°52'W", (-44-50/60,-79-52/60)),
     ("M 6.2 - 2026-11-23 02:40:57 UTC -27.3667 -70.3333 profundidad 20 km", (-27.3667,-70.3333)),
     ("Hora Local: 2026/11/20 22:24:09, mag: 5.0, Lat: -22.25, Lon: -68.67, Prof: 104.64", (-22.25,-68.67)),
     ("Información preliminar\nLatitud = -35.44560\nLongitud = -68.98886\nMagnitud 5.2", (-35.44560,-68.98886)),

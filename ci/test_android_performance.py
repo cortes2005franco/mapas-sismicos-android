@@ -130,3 +130,45 @@ def test_editorial_lake_color_requires_agreement_of_both_real_sources():
     assert desert[0]>desert[1]>desert[2],desert
     assert lake[2]>lake[1]>lake[0],lake
     assert sea[2]>sea[1]>sea[0],sea
+
+
+@pytest.mark.parametrize("editorial",[True,False])
+@pytest.mark.parametrize("span",[250,450,900,1200,1600,2200,2800,3500,6000,8500])
+def test_generate_offshore_every_view_preserves_border_contract(tmp_path,monkeypatch,editorial,span):
+    """Test the real patched engine, not merely its helper functions."""
+    import engine
+    import android_editorial_labels
+    import android_country_borders
+    from mobile_settings import parsed_coordinates
+    (tmp_path/"relief").mkdir()
+    (tmp_path/"cities").mkdir()
+    (tmp_path/"cities"/"cities1000.txt").write_text("",encoding="utf-8")
+    monkeypatch.setattr(engine,"DATA",tmp_path)
+    monkeypatch.setattr(android_editorial_labels,"ready",lambda root:editorial)
+    calls=[]
+    def layer(root,lat,lon,size,km):
+        return Image.new("RGBA",size)
+    def legacy_border(root,lat,lon,size,km):
+        calls.append("legacy-border")
+        return Image.new("RGBA",size),["country-info"]
+    def legacy_labels(draw,root,lat,lon,size,km,countries):
+        assert countries==["country-info"]
+        calls.append("legacy-continental")
+    def editorial_labels(draw,root,w,h,lat,lon,km):
+        calls.append("editorial")
+        return [] # zero visible cities is a valid ocean map
+    monkeypatch.setattr(engine,"render_background",lambda root,lat,lon,size,km,**kw:Image.new("RGB",size,(4,42,71)))
+    monkeypatch.setattr(android_country_borders,"overlay_borders",layer)
+    monkeypatch.setattr(engine,"border_overlay",legacy_border)
+    monkeypatch.setattr(engine,"draw_labels",legacy_labels)
+    monkeypatch.setattr(engine,"_render_local_labels",lambda *args:calls.append("legacy-local"))
+    monkeypatch.setattr(android_editorial_labels,"draw_labels",editorial_labels)
+    lat,lon=parsed_coordinates("44°50’S 79°52’W")
+    out=tmp_path/"offshore.png"
+    engine.generate(lat,lon,resolution=(1080,1350),span_km=span,
+                    style="sentinel_2016",output=out)
+    with Image.open(out) as im:
+        assert im.format=="PNG" and im.size==(1080,1350)
+        assert im.getpixel((540,675))==(255,0,0)
+    assert calls==(["editorial"] if editorial else
+                   ["legacy-border","legacy-continental"] if span>=engine.SPAN_MIN else ["legacy-local"])

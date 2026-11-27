@@ -90,54 +90,46 @@ def _one_style_spinner(source):
 
 
 def _editorial_engine(source):
-    """Use the new catalog on installed Android data, keep legacy test paths."""
+    """Precisely patch the original generator; preserve border return contracts.
+
+    The editorial border overlay already covers all ten views. The legacy
+    continental border function must either be called normally (returns a
+    pair) or skipped entirely. Never replace it with an empty city list.
+    Editorial labels run after the original epicenter, like legacy labels.
+    """
     import ast
-    tree=ast.parse(source)
-    generate=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="generate")
-    continental=set()
-    for n in ast.walk(tree):
-        if isinstance(n,ast.ImportFrom) and n.module=="continental":
-            continental.update(a.asname or a.name for a in n.names)
-    # The original generator imports continental rendering and calls the
-    # local label renderer in mutually exclusive scale branches. Keep these
-    # intact for original desktop/tests; on installed app render new labels.
-    class Suppress(ast.NodeTransformer):
-        def __init__(self): self.calls=[]
-        def visit_Call(self,node):
-            self.generic_visit(node)
-            name=node.func.id if isinstance(node.func,ast.Name) else (
-                 node.func.attr if isinstance(node.func,ast.Attribute) else "")
-            is_continental=(name in continental or
-                            ("continental" in name.lower() and ("label" in name.lower() or "render" in name.lower())))
-            if name=="_render_local_labels" or is_continental:
-                self.calls.append(name)
-                return ast.IfExp(test=ast.Name(id="_editorial_labels_enabled",ctx=ast.Load()),
-                                 body=ast.List(elts=[],ctx=ast.Load()),orelse=node)
-            return node
-    transform=Suppress()
-    generate=transform.visit(generate)
-    assert "_render_local_labels" in transform.calls and len(transform.calls)>=2,(
-        transform.calls,ast.unparse(generate))
-    # Insert once after the exact existing background/border composition,
-    # before the original epicenter, marine names and attribution.
-    anchor=[i for i,n in enumerate(generate.body)
-            if isinstance(n,ast.Assign) and isinstance(n.value,ast.Call)
-            and isinstance(n.value.func,ast.Attribute)
-            and n.value.func.attr=="alpha_composite"
-            and any(isinstance(c,ast.Call) and isinstance(c.func,ast.Name)
-                    and c.func.id=="overlay_borders" for c in ast.walk(n.value))]
-    assert len(anchor)==1,anchor
-    patch=ast.parse("from android_editorial_labels import ready as _editorial_ready, draw_labels as _draw_editorial\n"
-                    "_editorial_labels_enabled=_editorial_ready(DATA)\n"
-                    "if _editorial_labels_enabled:\n"
-                    "    from PIL import ImageDraw as _EditorialDraw\n"
-                    "    _draw_editorial(_EditorialDraw.Draw(im),DATA,w,h,lat,lon,span_km)\n").body
-    generate.body[anchor[0]+1:anchor[0]+1]=patch
-    ast.fix_missing_locations(generate)
-    lines=source.splitlines(keepends=True)
-    source="".join(lines[:generate.lineno-1])+ast.unparse(generate)+"\n"+"".join(lines[generate.end_lineno:])
+    original_border = (
+        " country_info=None\n"
+        " if span_km>=SPAN_MIN:\n"
+        "  border,country_info=border_overlay(DATA,lat,lon,(w,h),span_km)\n"
+        "  im=Image.alpha_composite(im.convert('RGBA'),border)\n"
+    )
+    new_border = (
+        " from android_editorial_labels import ready as _editorial_ready, draw_labels as _draw_editorial\n"
+        " _editorial_labels_enabled=_editorial_ready(DATA)\n"
+        " country_info=None\n"
+        " if span_km>=SPAN_MIN and not _editorial_labels_enabled:\n"
+        "  border,country_info=border_overlay(DATA,lat,lon,(w,h),span_km)\n"
+        "  im=Image.alpha_composite(im.convert('RGBA'),border)\n"
+    )
+    source=replace_once(source,original_border,new_border,"rama continental con retorno de dos valores")
+    original_labels=(
+        " if span_km>=SPAN_MIN:\n"
+        "  draw_labels(draw,DATA,lat,lon,(w,h),span_km,country_info)\n"
+        " else:\n"
+        "  _render_local_labels(draw,w,h,lat,lon,lat_span,span_km,pixel_geo)\n"
+    )
+    new_labels=(
+        " if _editorial_labels_enabled:\n"
+        "  _draw_editorial(draw,DATA,w,h,lat,lon,span_km)\n"
+        " elif span_km>=SPAN_MIN:\n"
+        "  draw_labels(draw,DATA,lat,lon,(w,h),span_km,country_info)\n"
+        " else:\n"
+        "  _render_local_labels(draw,w,h,lat,lon,lat_span,span_km,pixel_geo)\n"
+    )
+    source=replace_once(source,original_labels,new_labels,"rama editorial de ciudades de todas las escalas")
     ast.parse(source)
-    print("Editorial: llamadas originales de ciudades sustituidas en Android:",transform.calls,flush=True)
+    print("Editorial: fronteras y etiquetas separadas; retorno continental intacto",flush=True)
     return source
 
 
