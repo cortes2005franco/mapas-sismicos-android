@@ -378,7 +378,7 @@ def apply(root):
         "        Clock.schedule_once(first_frame,0)\n",
         "marcar interfaz disponible antes del atlas")
     # Ensure main work isn't done before the UI has appeared.
-    assert source.count("self._prepare_engine()") == 2
+    assert source.count("self._prepare_engine()") == 3  # smoke, generate, deferred warm-up
     main.write_text(source, encoding="utf-8")
 
     raster = root/"raster_map.py"
