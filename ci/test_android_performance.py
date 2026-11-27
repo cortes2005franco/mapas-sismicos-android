@@ -91,9 +91,12 @@ def test_editorial_catalog_projection_and_zoom(tmp_path):
     assert [r[0] for r in visible_rows(tmp_path,-27.36,-70.33,2160,2700,6000)]==["Copiapó","Caldera"]
     assert [r[0] for r in visible_rows(tmp_path,-27.3,179.9,2160,2700,450)]==["Date line"]
     img=Image.new("RGBA",(2160,2700))
-    shown=draw_labels(ImageDraw.Draw(img),tmp_path,2160,2700,-27.36,-70.33,2800)
+    # Model the real engine, which draws the epicenter before labels.
+    painter=ImageDraw.Draw(img)
+    painter.ellipse((1040,1310,1120,1390),fill=(255,0,0,255))
+    shown=draw_labels(painter,tmp_path,2160,2700,-27.36,-70.33,2800)
     assert shown==["Copiapó","Caldera"]
-    assert img.getpixel((1080,1350))!=(0,0,0,0)
+    assert img.getpixel((1080,1350))==(255,0,0,255)
 
 
 def test_editorial_curated_regions_complete():

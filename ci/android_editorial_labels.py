@@ -39,7 +39,7 @@ SPECIAL_IDS={"Pisagua":"3875795","Tortel":"3869485","Puerto Edén":"3892075",
 # Verified GeoNames-linked settlement coordinates, not fabricated points.
 # Source: geonames.org/9072762; mapcarta.com/es/Villa_Las_Estrellas.
 # Country AQ is geographical, not a claim of sovereignty.
-VILLA=("9072762","Villa Las Estrellas",-62.2004,-58.9654,80,"AQ","","PPL")
+VILLA=("9072762","Villa Las Estrellas",-62.20001,-58.96109,150,"AQ","","PPL")
 CAPITAL={"PPLC","PPLA"}
 SCHEMA="editorial_v2_manual"
 def norm(value):
@@ -247,7 +247,13 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
             font=_font(fsize)
             tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
             tw,th=tb[2]-tb[0],tb[3]-tb[1]
-            for gap in (max(6,round(w*.004)),round(w*.009),round(w*.017),round(w*.027)):
+            gaps=[max(6,round(w*.004)),round(w*.009),round(w*.017),round(w*.027)]
+            # A city at the epicenter cannot fit within the ordinary local
+            # offsets: try positions outside the reserved rings instead.
+            # Only near-epicenter labels receive these longer offsets.
+            if abs(x-w/2)<radius+w*.028 and abs(y-h/2)<radius+w*.028:
+                gaps.extend(round(w*f) for f in (.045,.063,.078,.095))
+            for gap in gaps:
                 placements=((x+gap,y-th/2),(x-gap-tw,y-th/2),(x-tw/2,y-gap-th),
                             (x-tw/2,y+gap),(x+gap,y-gap-th),(x-gap-tw,y+gap),
                             (x+gap,y+gap),(x-gap-tw,y-gap-th))
@@ -267,10 +273,15 @@ def draw_labels(draw,root,w,h,lat,lon,span_km):
         r=max(2,round(w*(.0021 if rank>=4 else .0016)))
         # Only a short connector when the nearest edge is not next to the dot.
         ex,ey=max(b[0],min(x,b[2])),max(b[1],min(y,b[3]))
-        if math.hypot(ex-x,ey-y)>w*.009:
-            draw.line((x,y,ex,ey),fill=(242,235,212,175),width=1)
-        draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,236,187,255) if rank>=4 else (255,255,255,255),
-                     outline=(18,25,28,255),width=max(1,stroke))
+        # Never draw a city dot or connector over the central epicenter.
+        # The label can still be located outside the rings using the original
+        # point as its anchor, with the epicenter acting as the shared marker.
+        in_epicenter=math.hypot(x-w/2,y-h/2)<=radius
+        if not in_epicenter:
+            if math.hypot(ex-x,ey-y)>w*.009:
+                draw.line((x,y,ex,ey),fill=(242,235,212,175),width=1)
+            draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,236,187,255) if rank>=4 else (255,255,255,255),
+                         outline=(18,25,28,255),width=max(1,stroke))
         draw.text((tx-tb[0],ty-tb[1]),name,font=font,
                   fill=(255,242,207,255) if rank>=4 else (255,255,255,255),
                   stroke_width=stroke,stroke_fill=(12,19,24,255))
