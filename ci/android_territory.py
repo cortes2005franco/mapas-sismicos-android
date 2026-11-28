@@ -9,8 +9,9 @@ from functools import lru_cache
 import sqlite3
 
 FILE="epicenter_territory_v1.sqlite3"
-SCHEMA="natural_earth_admin0_admin1_full_polygon_v1"
+SCHEMA="natural_earth_admin0_admin1_full_polygon_v2"
 ADMIN_URL="https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_1_states_provinces.zip"
+COUNTRY_URL="https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_0_countries.zip"
 
 def _path(root):
     return Path(root)/"admin1"/FILE
@@ -88,32 +89,34 @@ def prepare(root):
     db=_path(root)
     db.parent.mkdir(exist_ok=True)
     db.unlink(missing_ok=True)
-    country=sorted((root/"country_areas").glob("*.shp"))
-    assert country, "Faltan polígonos de países"
+    def load_full(con,url,level):
+        # The existing small-scale map layers are NOT suitable for exact
+        # jurisdiction. Always use the complete Natural Earth 1:10m layers.
+        for attempt in range(3):
+            try:
+                with urlopen(Request(url,headers={"User-Agent":"MapasSismicos/0.4"}),timeout=120) as response:
+                    raw=response.read()
+                break
+            except OSError:
+                if attempt==2: raise
+                sleep(2**attempt)
+        with ZipFile(io.BytesIO(raw)) as z:
+            stem=next(n[:-4] for n in z.namelist() if n.endswith(".shp"))
+            with shapefile.Reader(shp=io.BytesIO(z.read(stem+".shp")),
+                                  shx=io.BytesIO(z.read(stem+".shx")),
+                                  dbf=io.BytesIO(z.read(stem+".dbf")),encoding="utf-8") as reader:
+                print("Natural Earth capa completa",level,len(reader),flush=True)
+                count=_insert(con,reader,level)
+                if level==1:
+                    # Count source divisions, not merely multipart polygon pieces.
+                    assert len(reader)>4000,len(reader)
+                return count
     with sqlite3.connect(db) as con:
         _init(con)
-        with shapefile.Reader(str(country[0]),encoding="utf-8") as reader:
-            n0=_insert(con,reader,0)
-        admin=sorted((root/"admin1_areas").glob("*.shp"))
-        if admin:
-            with shapefile.Reader(str(admin[0]),encoding="utf-8") as reader:
-                n1=_insert(con,reader,1)
-        else:
-            for attempt in range(3):
-                try:
-                    with urlopen(Request(ADMIN_URL,headers={"User-Agent":"MapasSismicos/0.4"}),timeout=120) as response:
-                        raw=response.read()
-                    break
-                except OSError:
-                    if attempt==2: raise
-                    sleep(2**attempt)
-            with ZipFile(io.BytesIO(raw)) as z:
-                stem=next(n[:-4] for n in z.namelist() if n.endswith(".shp"))
-                with shapefile.Reader(shp=io.BytesIO(z.read(stem+".shp")),
-                                      shx=io.BytesIO(z.read(stem+".shx")),
-                                      dbf=io.BytesIO(z.read(stem+".dbf")),encoding="utf-8") as reader:
-                    n1=_insert(con,reader,1)
-        assert n0>200 and n1>3000,(n0,n1)
+        n0=load_full(con,COUNTRY_URL,0)
+        n1=load_full(con,ADMIN_URL,1)
+        assert n0>200 and n1>4000,(n0,n1)
+        assert con.execute("SELECT count(DISTINCT code) FROM areas WHERE level=1").fetchone()[0]>100
     assert ready(root)
     # Build-time gate: real epicenters on multiple continents, ocean and Kamchatka.
     for lat,lon,code in ((53.719,158.079,"RUS"),(-27.36,-70.33,"CHL"),
@@ -190,3 +193,38 @@ def focus_label(draw,root,w,h,lat,lon,scale,font_factory):
     bounds=(min(x[0] for x in blocks),min(x[1] for x in blocks),
             max(x[2] for x in blocks),max(x[3] for x in blocks))
     return country,region,bounds
+
+
+
+@lru_cache(maxsize=4)
+def _visible_countries(path,stamp,lat,lon,ls,os):
+    """Pick genuine points inside each visible country, even if its capital
+    and original label centroid are outside the frame. Wrap the dateline."""
+    from shapely.geometry import box
+    from shapely import wkb
+    west,east=lon-os/2,lon+os/2
+    south,north=max(-90,lat-ls/2),min(90,lat+ls/2)
+    if south>=north:
+        return ()
+    best={}
+    with sqlite3.connect("file:"+path+"?mode=ro",uri=True) as con:
+        for shift in (-360,0,360):
+            window=box(west-shift,south,east-shift,north)
+            rows=con.execute("SELECT code,name,wkb FROM areas WHERE level=0 AND miny<=? AND maxy>=? AND minx<=? AND maxx>=?",
+                             (north,south,east-shift,west-shift))
+            for code,name,raw in rows:
+                part=wkb.loads(raw).intersection(window)
+                area=part.area
+                if area<=0:
+                    continue
+                old=best.get(code)
+                if old is None or area>old[0]:
+                    pt=part.representative_point()
+                    best[code]=(area,name,pt.y,pt.x+shift,code)
+    return tuple(sorted(best.values(),key=lambda row:(-row[0],row[4])))
+
+def visible_countries(root,lat,lon,ls,os):
+    path=_path(root)
+    if not path.is_file():
+        return ()
+    return _visible_countries(str(path),path.stat().st_mtime_ns,lat,lon,ls,os)

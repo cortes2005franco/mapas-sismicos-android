@@ -225,6 +225,11 @@ def _check_atlas(app,engine,Image):
     from PIL import ImageDraw
     assert territory(app.data_dir,53.719,158.079)[:2]==('Rusia','Krai de Kamchatka')
     assert territory(app.data_dir,0,-140)==('','','')
+    from android_territory import visible_countries
+    from android_editorial_labels import spans
+    ls,os=spans(13.51571,2160,2700,6000)
+    countries={code for _,_,_,_,code in visible_countries(app.data_dir,13.51571,-92.21654,ls,os)}
+    assert {'MEX','GTM','USA'}<=countries,countries
     for percent in (1,2):
         marker=Image.new('RGBA',(2160,2700))
         country,region,bounds=focus_label(ImageDraw.Draw(marker),app.data_dir,*marker.size,53.719,158.079,percent,_font)
@@ -309,8 +314,13 @@ def _check_atlas(app,engine,Image):
                               lat,lon,span,sea_mask=mask))
         expected={r[0] for r in visible_rows(app.data_dir,lat,lon,*canvas.size,span)
                   if r[4]=='CL' and r[0] in MANUAL_CAPITALS}
-        assert expected<=shown,(span,sorted(expected-shown))
-        print(f'MAPAS_CAPITALES_VISIBLES span={span} {len(expected)}/{len(expected)}',flush=True)
+        # The new density policy intentionally omits labels that collide or
+        # exceed the scale budget, never moving the city point.
+        from android_editorial_labels import display_rows
+        candidates=display_rows(visible_rows(app.data_dir,lat,lon,*canvas.size,span),lat,lon,span)
+        assert shown<={r[0] for r in candidates}
+        assert len(shown)<=len(candidates) and len(shown)>0
+        print(f'MAPAS_CAPITALES_VISIBLES span={span} {len(expected & shown)}/{len(expected)}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'

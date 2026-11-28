@@ -206,159 +206,135 @@ def _font(size):
             return ImageFont.truetype(str(path),size)
     return ImageFont.load_default()
 
-def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0):
-    """Whitelist-first, strictly collision-free layout at every scale.
+# Continental views retain the national capitals, a small number of major
+# regional seats, and the editorial Chilean cities closest to the epicenter.
+# This is a display policy only; all original geocoded records stay in SQLite.
+def display_rows(rows,lat,lon,span_km):
+    def priority(r):
+        d=math.hypot(r[1]-lat,((r[2]-lon+180)%360-180)*max(.08,math.cos(math.radians(lat))))
+        # National capitals and Taltal (explicit editorial request) retain
+        # priority. Near epicenters, nearby requested places outrank extras.
+        return (r[6]=="PPLC" or r[0]=="Santiago",
+                r[0]=="Taltal" and r[4]=="CL",
+                r[4]=="CL" and r[0] in MANUAL_CAPITALS,
+                r[4]=="CL" and d<4,
+                r[4]=="CL" and r[0] in MANUAL,
+                r[0] in {"Tacna","Villa Las Estrellas"},
+                r[3],-d,r[0])
+    ranked=sorted(rows,key=priority,reverse=True)
+    limit=52 if span_km<=1600 else 42 if span_km<=2800 else 30 if span_km<=3500 else 24 if span_km<=6000 else 20
+    per_country={}
+    selected=[]
+    for row in ranked:
+        country=row[4]
+        cap=(18 if span_km<=3500 else 13 if span_km<=6000 else 10) if country=="CL" else (14 if span_km<=1600 else 9 if span_km<=2800 else 5 if span_km<=6000 else 4)
+        if per_country.get(country,0)>=cap:
+            continue
+        selected.append(row)
+        per_country[country]=per_country.get(country,0)+1
+        if len(selected)>=limit:
+            break
+    return selected
 
-    Keep the exact geographic marker and try small, local text offsets.
-    Never force overlapping text into an overcrowded view.
+
+def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0):
+    """Stable city anchors, country-first hierarchy and bounded density.
+
+    Each city has exactly one text position directly above its real point.
+    Icon changes may hide a label, never shift that label or its marker.
+    Draw the point whenever a city name is drawn, including over outer rings.
     """
+    from android_territory import focus_label,visible_countries
     ls,os=spans(lat,w,h,span_km)
-    rows=visible_rows(root,lat,lon,w,h,span_km)
-    # The actual map already has its red epicenter. Protect the solid center
-    # but permit precise city labels above it, over the thin outer rings.
-    # City coordinates and marker anchors are NEVER changed.
-    radius=w*.019*epicenter_scale
-    occupied=[(w/2-radius,h/2-radius,w/2+radius,h/2+radius),(0,h-w*.014,w,h)]
+    rows=display_rows(visible_rows(root,lat,lon,w,h,span_km),lat,lon,span_km)
+    # Keep city dots out of the solid center only; rings are not city points.
+    core=max(4,w*.019*epicenter_scale)
+    outer=max(30,int(w*.055))*epicenter_scale
+    center=(w/2,h/2)
+    occupied=[(0,h-w*.014,w,h)]
     if sea_mask is None and (Path(root)/"editorial_v1"/"coast_r00_c00.png").is_file():
         from offline_reference_palette import editorial_ocean_mask
         sea_mask=editorial_ocean_mask(root,lat,lon,(w,h),span_km)
     if sea_mask is not None:
         assert sea_mask.mode=="L" and sea_mask.size==(w,h)
-    def land_fraction(b):
-        if sea_mask is None:
-            return 1.0
-        x0,y0,x1,y1=b
-        bounds=(math.floor(x0),math.floor(y0),math.ceil(x1),math.ceil(y1))
-        crop=sea_mask.crop(bounds)
-        lo,hi=crop.getextrema()
-        if hi<=127: return 1.0
-        if lo>127: return 0.0
-        hist=crop.histogram()
-        return sum(hist[:128])/(crop.width*crop.height)
-    def on_land(b):
-        return land_fraction(b)==1.0
-    cell=max(24,round(w/30))
-    grid={}
-    def cells(b):
-        return [(x,y) for x in range(math.floor(b[0]/cell),math.floor(b[2]/cell)+1)
-                      for y in range(math.floor(b[1]/cell),math.floor(b[3]/cell)+1)]
-    def reserve(b):
-        for k in cells(b):
-            grid.setdefault(k,[]).append(b)
-    for box in occupied:
-        reserve(box)
-    from android_territory import focus_label
-    focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font)
-    if focus_box is not None:
-        reserve(focus_box)
+    all_water=sea_mask is not None and sea_mask.getextrema()==(255,255)
+    def land_at(x,y):
+        return sea_mask is None or sea_mask.getpixel((max(0,min(w-1,round(x))),max(0,min(h-1,round(y)))))<128
     def intersects(a,b):
         return a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]
-    def overlaps(b):
-        return any(intersects(b,a) for k in cells(b) for a in grid.get(k,()))
-    def location(row):
-        return ((.5+((row[2]-lon+180)%360-180)/os)*w,
-                (.5-(row[1]-lat)/ls)*h)
-    points=[(row,*location(row)) for row in rows]
-    # Every marker retains its data coordinate; reserve their immediate space.
-    for _,x,y in points:
-        reserve((x-3,y-3,x+3,y+3))
-    rendered=[]
-    for row,x,y in points:
-        name,_,_,pop,country,admin,feature,rank=row
-        # Chile's selected capitals and extras have priority over every
-        # ordinary international label. The city point remains invariant.
-        required=(country=="CL" and name in MANUAL) or name in {"Tacna","Villa Las Estrellas"}
-        size=max(13,round(w*(.012 if rank>=5 else .0105 if rank>=4 else .010)))
-        stroke=max(1,round(w/1150))
-        selected=None
-        best=None
-        sizes=tuple(dict.fromkeys((size,max(12,round(size*.86)),max(11,round(size*.74)))))
-        if required:
-            sizes=tuple(dict.fromkeys((*sizes,max(10,round(w*.0065)))))
-        for fsize in sizes:
-            font=_font(fsize)
-            tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
-            tw,th=tb[2]-tb[0],tb[3]-tb[1]
-            gaps=[max(6,round(w*.003)),round(w*.006),round(w*.011)]
-            if required or (abs(x-w/2)<radius+w*.014 and abs(y-h/2)<radius+w*.014):
-                gaps.extend(round(w*f) for f in (.019,.027,.036,.05))
-            # First try directly above and slightly to either side of the
-            # real anchor; never clamp an arbitrary distant city to an edge.
-            # Only requested cities can use wider inland offsets or, if
-            # above is impossible at a coast/frame edge, a below-anchor label.
-            offsets=[0,.25,-.25,.45,-.45]
-            if required:
-                offsets.extend((.65,-.65,.9,-.9,1.2,-1.2))
-            for above in ((True,False) if required else (True,)):
-                for gap in gaps:
-                    for offset in offsets:
-                        tx=x-tw/2+tw*offset
-                        ty=y-gap-th if above else y+gap
-                        if required:
-                            tx=max(4,min(w-tw-4,tx))
-                        b=(tx-2,ty-2,tx+tw+2,ty+th+2)
-                        if b[0]<2 or b[1]<2 or b[2]>w-2 or b[3]>h-2 or overlaps(b):
-                            continue
-                        fraction=land_fraction(b)
-                        candidate=(tx,ty,b,font,tb)
-                        if fraction==1.0:
-                            selected=candidate
-                            break
-                        # On very small islands/peninsulas a complete text
-                        # rectangle cannot fit on land. Keep the label attached
-                        # to its true point; prefer maximal land coverage, never
-                        # a detached label entirely on water.
-                        if required and fraction>0:
-                            dx=max(b[0]-x,0,x-b[2])
-                            dy=max(b[1]-y,0,y-b[3])
-                            score=(fraction,above,-math.hypot(dx,dy),fsize)
-                            if best is None or score>best[0]:
-                                best=(score,candidate)
-                    if selected: break
-                if selected: break
-            if selected: break
-        if selected is None and best is not None:
-            selected=best[1]
-        if selected is None:
+    def fits(b):
+        return b[0]>=3 and b[1]>=3 and b[2]<=w-3 and b[3]<=h-3 and not any(intersects(b,q) for q in occupied)
+    def circle_hits(b,r):
+        dx=max(b[0]-center[0],0,center[0]-b[2])
+        dy=max(b[1]-center[1],0,center[1]-b[3])
+        return math.hypot(dx,dy)<r
+    focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font)
+    if focus_box is not None:
+        occupied.append(focus_box)
+    # Labels placed at a true visible point within each country's polygon,
+    # prioritized before cities. Countries cannot vanish merely because their
+    # global centroid lies beyond the current screen.
+    countries=visible_countries(root,lat,lon,ls,os)
+    for area,name,clat,clon,code in countries:
+        if focus_country and norm(name)==norm(focus_country):
             continue
-        tx,ty,b,font,tb=selected
-        reserve(b)
-        r=max(2,round(w*(.0021 if rank>=4 else .0016)))
-        # A short leader always ends at the exact city point. The red
-        # epicenter retains priority over markers within its solid center.
-        in_epicenter=math.hypot(x-w/2,y-h/2)<=radius
-        if not in_epicenter:
-            ex,ey=max(b[0],min(x,b[2])),max(b[1],min(y,b[3]))
-            if math.hypot(ex-x,ey-y)>w*.006:
-                draw.line((x,y,ex,ey),fill=(242,235,212,185),width=1)
-            draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,236,187,255) if rank>=4 else (255,255,255,255),
-                         outline=(18,25,28,255),width=max(1,stroke))
-        draw.text((tx-tb[0],ty-tb[1]),name,font=font,
-                  fill=(255,242,207,255) if rank>=4 else (255,255,255,255),
-                  stroke_width=stroke,stroke_fill=(12,19,24,255))
-        rendered.append(name)
-    # Continental country names retain their actual Natural Earth label
-    # positions. Capitals have priority; skip only optional country names
-    # that would cover a city. No invented centroid or country coordinate.
-    if span_km>2800:
-        for name,clat,clon in country_names(root):
-            if focus_country and norm(name)==norm(focus_country):
+        if area/(ls*os)<.0025 and span_km>2800:
+            continue
+        x=(.5+(clon-lon)/os)*w
+        y=(.5-(clat-lat)/ls)*h
+        font=_font(max(13,round(w*.017)))
+        tb=draw.textbbox((0,0),name.upper(),font=font,stroke_width=2)
+        tw,th=tb[2]-tb[0],tb[3]-tb[1]
+        tx,ty=x-tw/2,y-th/2
+        b=(tx-3,ty-3,tx+tw+3,ty+th+3)
+        if fits(b) and not circle_hits(b,outer):
+            draw.text((tx-tb[0],ty-tb[1]),name.upper(),font=font,fill=(255,246,225,255),
+                      stroke_width=2,stroke_fill=(12,19,24,255))
+            occupied.append(b)
+    # Reserve every eligible dot before laying out city text. No city name
+    # may cover another city's point. Fixed font, gap and alignment at a scale.
+    points=[]
+    for row in rows:
+        x=(.5+((row[2]-lon+180)%360-180)/os)*w
+        y=(.5-(row[1]-lat)/ls)*h
+        r=max(2,round(w*(.0022 if row[-1]>=4 else .0018)))
+        dot=(x-r-1,y-r-1,x+r+1,y+r+1)
+        if not (r+1<=x<=w-r-1 and r+1<=y<=h-r-1):
+            continue
+        # Actual source city coordinates are authoritative; allow a one-pixel
+        # coastal mismatch in the raster, but never place labels on all-ocean.
+        if all_water:
+            continue
+        if not land_at(x,y) and sea_mask is not None:
+            patch=sea_mask.crop((max(0,int(x)-4),max(0,int(y)-4),min(w,int(x)+5),min(h,int(y)+5)))
+            if patch.getextrema()[0]>=128:
                 continue
-            dl=(clon-lon+180)%360-180
-            if abs(dl)>os/2 or abs(clat-lat)>ls/2:
-                continue
-            x=(.5+dl/os)*w
-            y=(.5-(clat-lat)/ls)*h
-            font=_font(max(12,round(w*.016)))
-            tb=draw.textbbox((0,0),name,font=font,stroke_width=2)
-            tw,th=tb[2]-tb[0],tb[3]-tb[1]
-            tx,ty=x-tw/2,y-th/2
-            b=(tx-2,ty-2,tx+tw+2,ty+th+2)
-            if b[0]<2 or b[1]<2 or b[2]>w-2 or b[3]>h-2 or overlaps(b) or not on_land(b):
-                continue
-            draw.text((tx-tb[0],ty-tb[1]),name,font=font,fill=(235,222,191,255),
-                      stroke_width=2,stroke_fill=(16,24,28,255))
-            reserve(b)
+        if circle_hits(dot,core) or not fits(dot):
+            continue
+        points.append((row,x,y,r,dot))
+        occupied.append(dot)
+    rendered=[]
+    for row,x,y,r,dot in points:
+        name,_,_,pop,country,admin,feature,rank=row
+        font=_font(max(12,round(w*(.011 if rank>=4 or feature=="PPLC" else .010))))
+        stroke=max(1,round(w/1150))
+        tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
+        tw,th=tb[2]-tb[0],tb[3]-tb[1]
+        tx=x-tw/2
+        ty=y-r-max(4,round(w*.003))-th
+        b=(tx-2,ty-2,tx+tw+2,ty+th+2)
+        # Never displace labels to avoid a larger icon. Hide conflicting text,
+        # but preserve the real dot for a requested city when safely visible.
+        show=fits(b) and not circle_hits(b,core)
+        keep_dot=show or (country=="CL" and name=="Taltal")
+        if keep_dot:
+            draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,242,207,255) if rank>=4 else (255,255,255,255),
+                         outline=(12,19,24,255),width=max(1,stroke))
+        if show:
+            draw.text((tx-tb[0],ty-tb[1]),name,font=font,fill=(255,242,207,255) if rank>=4 else (255,255,255,255),
+                      stroke_width=stroke,stroke_fill=(12,19,24,255))
+            occupied.append(b)
+            rendered.append(name)
     return rendered
 
 

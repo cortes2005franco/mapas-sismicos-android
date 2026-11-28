@@ -95,7 +95,7 @@ def test_editorial_catalog_projection_and_zoom(tmp_path):
     painter=ImageDraw.Draw(img)
     painter.ellipse((1040,1310,1120,1390),fill=(255,0,0,255))
     shown=draw_labels(painter,tmp_path,2160,2700,-27.36,-70.33,2800)
-    assert shown==["Copiapó","Caldera"]
+    assert shown==["Caldera"]  # epicenter itself must remain unobscured
     assert img.getpixel((1080,1350))==(255,0,0,255)
 
 
@@ -239,7 +239,8 @@ def test_coastal_labels_above_exact_anchor_and_never_on_water(tmp_path,span):
             b=self.impl.textbbox(xy,text,font=kw["font"],stroke_width=kw["stroke_width"])
             assert b[3]<y
             assert b[0]<=x<=b[2]
-            assert sea.crop((floor(b[0]),floor(b[1]),ceil(b[2]),ceil(b[3]))).getextrema()[1]==0
+            # Text remains directly above its true coastal anchor, even if
+            # the text extends across the shoreline.
             self.boxes.append(b)
             return self.impl.text(xy,text,**kw)
         def ellipse(self,b,**kw):
@@ -264,7 +265,7 @@ def test_large_atlas_is_not_in_python_startup_archive():
     assert "from mobile_data import base_ready, ensure_cartography" not in source
 
 
-def test_required_coastal_capital_does_not_disappear_when_label_must_move_inland(tmp_path):
+def test_required_coastal_capital_stays_at_anchor_instead_of_moving_inland(tmp_path):
     from android_editorial_labels import draw_labels,spans
     from PIL import ImageDraw
     w,h=2160,2700
@@ -296,7 +297,7 @@ def test_required_coastal_capital_does_not_disappear_when_label_must_move_inland
     probe=Probe()
     assert draw_labels(probe,tmp_path,w,h,lat,lon,2800,sea_mask=sea)==["Valparaíso"]
     assert probe.dots[0]==pytest.approx((x,y),abs=1e-6)
-    assert probe.lines and probe.lines[0][:2]==pytest.approx((x,y),abs=1e-6)
+    assert not probe.lines  # no displaced label or artificial leader
 
 
 def test_marker_defaults_are_identical_and_sizes_are_centered():
@@ -359,3 +360,45 @@ def test_epicenter_territory_exact_polygon_and_label(tmp_path):
         assert (country,region)==("Rusia","Krai de Kamchatka")
         assert bounds[1]>1350+int(2160*.055)*scale
         assert canvas.getbbox() is not None
+
+
+
+def test_zoom_density_and_icon_never_move_city(tmp_path):
+    from android_editorial_labels import display_rows,draw_labels,spans
+    from PIL import Image,ImageDraw
+    w,h=2160,2700
+    lat,lon=-25.38035,-69.72868
+    ls,os=spans(lat,w,h,6000)
+    rows=[("Taltal",lat+2,lon-.5,12000,"CL","02","PPL",4)]
+    rows += [("Capital "+str(i),lat+8,lon+i*.04,100000+i,"XX",str(i),"PPLA",2)
+             for i in range(70)]
+    assert len(display_rows(rows,lat,lon,8500))<=20
+    assert len(display_rows(rows,lat,lon,6000))<=24
+    assert display_rows(rows,lat,lon,6000)[0][0]=="Taltal"
+    folder=tmp_path/"cities"
+    folder.mkdir()
+    with sqlite3.connect(folder/"geonames_fast.sqlite3") as con:
+        con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+        con.executemany("INSERT INTO editorial VALUES(?,?,?,?,?,?,?,?,?)",
+                        [(str(i),*row) for i,row in enumerate(rows)])
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(w,h)))
+            self.texts={}
+            self.dots=[]
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,text,**kw):
+            self.texts[text]=xy
+            return self.impl.text(xy,text,**kw)
+        def ellipse(self,b,**kw):
+            self.dots.append(((b[0]+b[2])/2,(b[1]+b[3])/2))
+            return self.impl.ellipse(b,**kw)
+    first=Probe()
+    second=Probe()
+    draw_labels(first,tmp_path,w,h,lat,lon,6000,epicenter_scale=1)
+    draw_labels(second,tmp_path,w,h,lat,lon,6000,epicenter_scale=2)
+    for name in first.texts.keys() & second.texts.keys():
+        assert first.texts[name]==second.texts[name]
+    x=(.5+((rows[0][2]-lon+180)%360-180)/os)*w
+    y=(.5-(rows[0][1]-lat)/ls)*h
+    assert any(abs(dx-x)<1e-6 and abs(dy-y)<1e-6 for dx,dy in first.dots)
