@@ -369,7 +369,8 @@ def test_zoom_density_and_icon_never_move_city(tmp_path):
     w,h=2160,2700
     lat,lon=-25.38035,-69.72868
     ls,os=spans(lat,w,h,6000)
-    rows=[("Taltal",lat+2,lon-.5,12000,"CL","02","PPL",4)]
+    # Reproduce the screenshot: Taltal is near the center, inside the red disk.
+    rows=[("Taltal",lat-.02,lon-.75,12000,"CL","02","PPL",4)]
     rows += [("Capital "+str(i),lat+8,lon+i*.04,100000+i,"XX",str(i),"PPLA",2)
              for i in range(70)]
     assert len(display_rows(rows,lat,lon,8500))<=20
@@ -402,3 +403,5 @@ def test_zoom_density_and_icon_never_move_city(tmp_path):
     x=(.5+((rows[0][2]-lon+180)%360-180)/os)*w
     y=(.5-(rows[0][1]-lat)/ls)*h
     assert any(abs(dx-x)<1e-6 and abs(dy-y)<1e-6 for dx,dy in first.dots)
+    assert any(abs(dx-x)<1e-6 and abs(dy-y)<1e-6 for dx,dy in second.dots)
+    assert "Taltal" in first.texts and first.texts["Taltal"]==second.texts["Taltal"]

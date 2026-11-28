@@ -29,7 +29,7 @@ permissions:
 # Keep only one Android build per branch to avoid duplicate compilation.
 concurrency:
   group: android-apk-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   pruebas-python:
     runs-on: ubuntu-latest

@@ -247,8 +247,10 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     from android_territory import focus_label,visible_countries
     ls,os=spans(lat,w,h,span_km)
     rows=display_rows(visible_rows(root,lat,lon,w,h,span_km),lat,lon,span_km)
-    # Keep city dots out of the solid center only; rings are not city points.
+    # Keep the exact epicenter center unobscured. A nearby city dot can
+    # appear over the red disk at its own true location, notably Taltal.
     core=max(4,w*.019*epicenter_scale)
+    exact_center=max(3,w*.0035)
     outer=max(30,int(w*.055))*epicenter_scale
     center=(w/2,h/2)
     occupied=[(0,h-w*.014,w,h)]
@@ -305,11 +307,11 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         # coastal mismatch in the raster, but never place labels on all-ocean.
         if all_water:
             continue
-        if not land_at(x,y) and sea_mask is not None:
+        if not land_at(x,y) and sea_mask is not None and not (row[4]=="CL" and row[0] in MANUAL):
             patch=sea_mask.crop((max(0,int(x)-4),max(0,int(y)-4),min(w,int(x)+5),min(h,int(y)+5)))
             if patch.getextrema()[0]>=128:
                 continue
-        if circle_hits(dot,core) or not fits(dot):
+        if circle_hits(dot,exact_center) or not fits(dot):
             continue
         points.append((row,x,y,r,dot))
         occupied.append(dot)
@@ -325,8 +327,9 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         b=(tx-2,ty-2,tx+tw+2,ty+th+2)
         # Never displace labels to avoid a larger icon. Hide conflicting text,
         # but preserve the real dot for a requested city when safely visible.
-        show=fits(b) and not circle_hits(b,core)
-        keep_dot=show or (country=="CL" and name=="Taltal")
+        priority_dot=country=="CL" and name=="Taltal"
+        show=fits(b) and not circle_hits(b,exact_center if priority_dot else core)
+        keep_dot=show or priority_dot
         if keep_dot:
             draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,242,207,255) if rank>=4 else (255,255,255,255),
                          outline=(12,19,24,255),width=max(1,stroke))
