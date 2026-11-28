@@ -634,7 +634,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.5','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.6','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

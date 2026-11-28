@@ -268,6 +268,32 @@ def display_rows(rows,lat,lon,span_km):
     return selected
 
 
+# Country typography follows visible territorial size, not sovereignty.
+# Small island states and dependencies must not compete with continental
+# countries. The Caribbean names below get the compact style in wide views
+# even when their visible polygon fraction fluctuates with the viewport.
+SMALL_ISLAND_LABELS=frozenset({
+    "islas virgenes de los estados unidos","islas virgenes estadounidenses",
+    "santa lucia","barbados","dominica","antigua y barbuda","anguila",
+    "montserrat","granada","san cristobal y nieves","san vicente y las granadinas",
+    "aruba","curazao","islas virgenes britanicas","islas turcas y caicos"
+})
+def area_font_ratio(name,area,view_area,span_km,anchors=()):
+    """Proportional typography without suppressing a country or moving a city."""
+    fraction=area/max(view_area,1e-12)
+    key=norm(name)
+    # France in the Caribbean is a small overseas territory; metropolitan
+    # France must retain normal country typography.
+    caribbean_france=key=="francia" and any(9<=y<=20 and -65<=((x+180)%360-180)<=-59 for y,x in anchors)
+    compact=(key in SMALL_ISLAND_LABELS or caribbean_france) and span_km>=1600
+    if compact or fraction<.0008:
+        return .0085
+    if fraction<.0025:
+        return .0105
+    if fraction<.007:
+        return .013
+    return .017
+
 def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0):
     """Stable city anchors, country-first hierarchy and bounded density.
 
@@ -317,12 +343,13 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         tb=draw.textbbox((0,0),row[0],font=font,stroke_width=max(1,round(w/1150)))
         tw,th=tb[2]-tb[0],tb[3]-tb[1]
         protected.append((x-tw/2-4,y-r-max(4,round(w*.003))-th-4,x+tw/2+4,y+r+3))
-    def place_area(name,anchors,regional=False):
+    def place_area(name,anchors,regional=False,ratio=None):
         # The anchor of every country/region label is inside its actual
         # visible polygon. Alternative anchors are allowed ONLY for areas,
         # never for city names or city dots.
-        initial=max(13,round(w*(.0125 if regional else .017)))
-        minimum=max(10,round(w*(.008 if regional else .009)))
+        ratio=(.0125 if regional else .017) if ratio is None else ratio
+        initial=max(10,round(w*ratio))
+        minimum=min(initial,max(9,round(w*(.007 if ratio<=.0105 else .008 if regional else .009))))
         for size in dict.fromkeys((initial,round(initial*.83),round(initial*.68),minimum)):
             font=_font(size)
             stroke=max(1,round(w/1150))
@@ -345,10 +372,10 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     # Central American countries first, then other visible countries.
     areas=area_label_candidates(root,lat,lon,ls,os,0)
     central={"GTM","HND","SLV","NIC","CRI","PAN","BLZ"}
-    for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in central,-q[0],q[2])):
+    for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in central,-area_font_ratio(q[1],q[0],ls*os,span_km,q[3]),-q[0],q[2])):
         if focus_country and norm(name)==norm(focus_country):
             continue
-        place_area(name.upper(),anchors)
+        place_area(name.upper(),anchors,ratio=area_font_ratio(name,area,ls*os,span_km,anchors))
     # State names in the US; three requested Mexican states; selected
     # Russian Far East divisions. Separate budget, not at the expense of
     # the explicitly requested city dots and names.

@@ -456,3 +456,50 @@ def test_small_country_polygons_and_region_candidates(tmp_path):
         assert all(poly.covers(Point(lon,lat)) for lat,lon in points)
     regions=area_label_candidates(tmp_path,20,-100,60,80,1)
     assert {"Chiapas","California"}<={r[1] for r in regions}
+
+
+
+def test_small_island_country_typography():
+    from android_editorial_labels import area_font_ratio
+    major=area_font_ratio("Venezuela",100,1000,6000)
+    assert major==.017
+    for name in ("Islas Vírgenes de los Estados Unidos","Santa Lucía","Barbados",
+                 "Dominica","Antigua y Barbuda","Anguila"):
+        assert area_font_ratio(name,10,1000,6000)<=major*.5
+    assert area_font_ratio("Francia",10,1000,6000,((14.6,-61.0),))<=major*.5
+    assert area_font_ratio("Francia",100,1000,6000,((46.5,2.5),))==major
+    assert area_font_ratio("Isla pequeña",.1,1000,6000)<major
+    assert area_font_ratio("Barbados",10,12,450)==major
+
+
+def test_country_label_renderer_keeps_island_names_small(tmp_path,monkeypatch):
+    import android_territory
+    from android_editorial_labels import draw_labels
+    from PIL import Image,ImageDraw
+    w,h=2160,2700
+    folder=tmp_path/"cities"
+    folder.mkdir()
+    with sqlite3.connect(folder/"geonames_fast.sqlite3") as con:
+        con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+    areas=[(100,"Venezuela","VEN",((7,-66),)),
+           (1,"Dominica","DMA",((15.4,-61.4),)),
+           (1,"Santa Lucía","LCA",((13.9,-61),)),
+           (1,"Barbados","BRB",((13.1,-59.6),)),
+           (1,"Francia","FRA",((14.6,-61),)),
+           (1,"Anguila","AIA",((18.2,-63.1),))]
+    monkeypatch.setattr(android_territory,"area_label_candidates",
+                        lambda root,lat,lon,ls,os,level:areas if level==0 else ())
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(w,h)))
+            self.sizes={}
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,name,**kw):
+            self.sizes[name]=kw["font"].size
+            return self.impl.text(xy,name,**kw)
+    probe=Probe()
+    draw_labels(probe,tmp_path,w,h,9,-66,3500)
+    assert probe.sizes["VENEZUELA"]>=36
+    for name in ("DOMINICA","SANTA LUCÍA","BARBADOS","FRANCIA","ANGUILA"):
+        assert name in probe.sizes,probe.sizes
+        assert probe.sizes[name]<=19,probe.sizes
