@@ -95,6 +95,8 @@ jobs:
 
 workflows:
   compilar-y-verificar:
+    # GitHub Actions is the primary CI; do not consume CircleCI credits.
+    when: false
     jobs:
       - pruebas-python:
           filters:

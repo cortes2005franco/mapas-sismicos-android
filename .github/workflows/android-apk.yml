@@ -25,6 +25,10 @@ on:
       - .github/workflows/android-apk.yml
 permissions:
   contents: read
+# Keep only one Android build per branch to avoid duplicate compilation.
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   pruebas-python:
     runs-on: ubuntu-latest
@@ -388,7 +392,7 @@ jobs:
               assert private and all(i.file_size<100_000_000 for i in private),[(i.filename,i.file_size) for i in private]
               print('Atlas APK separado:',atlas.file_size,'bytes; arranque Python:',[(i.filename,i.file_size) for i in private])
           PY
-      - name: Guardar APK en Release privado en borrador
+      - name: Guardar APK en Release en borrador
         id: release
         shell: bash
         env:
