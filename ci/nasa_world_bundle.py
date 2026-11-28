@@ -1,7 +1,7 @@
 """Acquire and tile NASA's REAL worldwide Blue Marble true-color data for APKs.
 
-Source: NASA Earth Observatory, Blue Marble Next Generation January 2004.
-January is SOUTHERN HEMISPHERE SUMMER imagery, NOT a current snow map.
+Source: NASA Earth Observatory, Blue Marble Next Generation, January and July 2004.
+Local summer reference mosaic, NOT a current snow map.
 Tiles preserve the published global equirectangular grid (21600x10800).
 The files ship in the APK, not as downloads at application runtime.
 """
@@ -17,16 +17,17 @@ from PIL import Image
 
 WIDTH, HEIGHT, TILE = 21600, 10800, 1800
 COLS, ROWS = 12, 6
-SOURCE_NAME = "NASA Blue Marble Next Generation January 2004"
+SOURCE_NAME = "NASA BMNG 2004 January south + July north, seasonal mosaic v2"
 SOURCES = [
     "https://portal.nccs.nasa.gov/datashare/g6dev/BMNG/world.200401.3x21600x10800.jpg",
     "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography/january/world.topo.200401.3x21600x10800.jpg",
 ]
 
 
-def _fetch_original(target):
+def _fetch_original(target, month):
     errors = []
-    for url in SOURCES:
+    for original in SOURCES:
+        url = original.replace("200401", month).replace("/january/", "/july/" if month=="200407" else "/january/")
         try:
             target.unlink(missing_ok=True)
             request = Request(url, headers={
@@ -64,51 +65,60 @@ def _fetch_original(target):
                        + " | ".join(errors))
 
 
+def seasonal_tile(january, july, row):
+    """Same coordinates in both sources; smooth +/- 10 degree transition."""
+    if january.size != july.size:
+        raise ValueError("NASA source dimensions differ")
+    w,h=january.size
+    if row < 2:
+        return july.convert("RGB")
+    if row > 3:
+        return january.convert("RGB")
+    weights=bytes(round(255*max(0,min(1,(90-30*row-30*(y+.5)/h+10)/20)))
+                  for y in range(h))
+    mask=Image.frombytes("L",(1,h),weights).resize((w,h),Image.Resampling.NEAREST)
+    return Image.composite(july.convert("RGB"),january.convert("RGB"),mask)
+
+
 def bundle_nasa_world(folder):
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    downloaded = folder.parent / ".nasa_blue_marble_original.jpg.part"
+    folder=Path(folder)
+    folder.mkdir(parents=True,exist_ok=True)
+    south=folder.parent/".nasa_january.jpg.part"
+    north=folder.parent/".nasa_july.jpg.part"
     try:
-        url, digest = _fetch_original(downloaded)
-        # Pillow's default 89-million-pixel threshold is exceeded by the
-        # official 21600x10800 NASA global raster. Only this prevalidated
-        # source is allowed to temporarily use the larger image limit.
-        old_limit = Image.MAX_IMAGE_PIXELS
-        Image.MAX_IMAGE_PIXELS = WIDTH * HEIGHT
+        south_url,south_sha=_fetch_original(south,"200401")
+        north_url,north_sha=_fetch_original(north,"200407")
+        old_limit=Image.MAX_IMAGE_PIXELS
+        Image.MAX_IMAGE_PIXELS=WIDTH*HEIGHT
         try:
-            with Image.open(downloaded) as source:
-                if source.format != "JPEG" or source.size != (WIDTH, HEIGHT):
-                    raise ValueError("NASA: proyección o resolución mundial inesperada.")
-                source.load()
+            with Image.open(south) as jan, Image.open(north) as jul:
+                for im in (jan,jul):
+                    if im.format!="JPEG" or im.size!=(WIDTH,HEIGHT):
+                        raise ValueError("NASA: proyección o resolución mundial inesperada.")
+                    im.load()
                 for row in range(ROWS):
                     for col in range(COLS):
-                        crop = source.crop((col*TILE, row*TILE,
-                                            (col+1)*TILE, (row+1)*TILE))
-                        path = folder / f"bmng_200401_r{row:02d}_c{col:02d}.jpg"
-                        crop.convert("RGB").save(path, format="JPEG",
-                                                 quality=91, subsampling=0,
-                                                 optimize=True)
-                        if path.stat().st_size < 1000:
+                        box=(col*TILE,row*TILE,(col+1)*TILE,(row+1)*TILE)
+                        # Retain legacy filenames for the tiled reader.
+                        path=folder/f"bmng_200401_r{row:02d}_c{col:02d}.jpg"
+                        seasonal_tile(jan.crop(box),jul.crop(box),row).save(
+                            path,"JPEG",quality=91,subsampling=0,optimize=True)
+                        if path.stat().st_size<1000:
                             raise RuntimeError("Tesela NASA truncada: "+path.name)
         finally:
-            Image.MAX_IMAGE_PIXELS = old_limit
-        meta = {
-            "source_name": SOURCE_NAME,
-            "source_url": url,
-            "source_sha256": digest,
-            "width": WIDTH, "height": HEIGHT,
-            "tile_size": TILE,
-            "columns": COLS, "rows": ROWS,
-            "projection": "EPSG:4326/equirectangular, west-to-east, north-to-south",
-            "credit": "NASA Earth Observatory - Blue Marble Next Generation",
-        }
-        (folder/"manifest.json").write_text(json.dumps(meta, indent=2),
-                                             encoding="utf-8")
-        tiles = list(folder.glob("bmng_200401_r??_c??.jpg"))
-        if len(tiles) != COLS*ROWS:
-            raise RuntimeError(f"NASA: se esperaban {COLS*ROWS} teselas, hay {len(tiles)}.")
-        print("NASA mundial incluido: 72 teselas reales georreferenciadas; ",
-              round(sum(p.stat().st_size for p in tiles)/1048576,1),
-              "MiB", flush=True)
+            Image.MAX_IMAGE_PIXELS=old_limit
+        meta={"source_name":SOURCE_NAME,"source_url":south_url,
+              "source_sha256":hashlib.sha256((south_sha+north_sha).encode()).hexdigest(),
+              "south_source_sha256":south_sha,"north_source_sha256":north_sha,
+              "south_source_url":south_url,"north_source_url":north_url,
+              "width":WIDTH,"height":HEIGHT,"tile_size":TILE,"columns":COLS,"rows":ROWS,
+              "projection":"EPSG:4326/equirectangular",
+              "seasonal_policy":"January south, July north; blend -10..10 degrees",
+              "credit":"NASA Earth Observatory - Blue Marble Next Generation"}
+        (folder/"manifest.json").write_text(json.dumps(meta,indent=2),encoding="utf-8")
+        tiles=list(folder.glob("bmng_200401_r??_c??.jpg"))
+        assert len(tiles)==COLS*ROWS
+        print("NASA mundial estacional: 72 teselas georreferenciadas",flush=True)
     finally:
-        downloaded.unlink(missing_ok=True)
+        south.unlink(missing_ok=True)
+        north.unlink(missing_ok=True)

@@ -1,6 +1,6 @@
 """True-color, entirely offline global map styles for Android.
 
-Geography: NASA Blue Marble Next Generation (January 2004), full-world
+Geography: NASA Blue Marble Next Generation (local summer mosaic, 2004), full-world
 equirectangular 21600x10800 pixels; Natural Earth for physical sea relief
 and coastline mask; GeoNames / the existing engine supply all labels.
 No on-device internet requests or coordinate changes occur here.
@@ -20,7 +20,7 @@ ROWS = 6
 TILE = 1800
 WORLD_WIDTH = COLS * TILE
 WORLD_HEIGHT = ROWS * TILE
-SOURCE_NAME = "NASA Blue Marble Next Generation January 2004"
+SOURCE_NAME = "NASA BMNG 2004 January south + July north, seasonal mosaic v2"
 STYLE_CODES = ("natural_i", "colorido", "sentinel_2016", "sentinel_maps")
 
 
@@ -87,9 +87,8 @@ def atlas_ready(data_dir):
         return False
 
 
-@lru_cache(maxsize=4)
 def _manifest(folder):
-    """Read unchanged manifest once per app session, not for every PNG."""
+    """Read manifest after upgrades as well as fresh installations."""
     return json.loads((Path(folder) / "manifest.json").read_text(encoding="utf-8"))
 
 
@@ -197,6 +196,12 @@ def _tiled_world_background(folder, lat, lon, size, span_km, *, validate=True,
                         method=Image.Resampling.NEAREST
                     part = part.resize((dest_w, dest_h),method)
                 out.paste(part, (px0, py0))
+    if not ocean_mask:
+        # Beyond valid latitudes, extend only the edge row color, not features.
+        if dy0>0:
+            out.paste(out.crop((0,dy0,w,dy0+1)).resize((w,dy0)),(0,0))
+        if dy1<h:
+            out.paste(out.crop((0,dy1-1,w,dy1)).resize((w,h-dy1)),(0,dy1))
     return out
 
 
@@ -445,7 +450,7 @@ def editorial_ready(data_dir):
     folder=Path(data_dir)/"editorial_v1"
     try:
         info=_manifest(str(folder))
-        return (info.get("source_name")=="NASA BMNG January 2004 + Natural Earth I, editorial v1"
+        return (info.get("source_name")=="NASA BMNG seasonal mosaic v2 + Natural Earth I, editorial v2"
                 and (info["width"],info["height"],info["tile_size"])==(WORLD_WIDTH,WORLD_HEIGHT,TILE)
                 and all(_tile_path(folder,r,c).stat().st_size>1000
                         for r in range(ROWS) for c in range(COLS)))
@@ -493,15 +498,14 @@ def prepare_editorial(root,data_dir):
             lon=-165+col*30
             mask=ocean_mask_fast(data_dir,lat,lon,(TILE,TILE),30*111.195,
                                  lon_span_override=30)
-            # January 2004 is the historical austral-summer source, not an
-            # observation of present snow conditions.
+            # Historical local-summer mosaic; not current snow conditions.
             result=_editorial_pixels(nasa,physical,mask)
             result.save(_tile_path(folder,row,col),"JPEG",quality=95,subsampling=0)
             # Reuse the identical geographic mask already computed for the
             # palette. Lossless, tiny PNGs avoid expensive GIS on the phone.
             mask.point([0 if v<=127 else 255 for v in range(256)]).convert("1").save(
                 folder/f"coast_r{row:02d}_c{col:02d}.png","PNG",compress_level=3)
-    info={"source_name":"NASA BMNG January 2004 + Natural Earth I, editorial v1",
+    info={"source_name":"NASA BMNG seasonal mosaic v2 + Natural Earth I, editorial v2",
           "width":WORLD_WIDTH,"height":WORLD_HEIGHT,"tile_size":TILE,
           "nasa_manifest_sha256":sha256((source/"manifest.json").read_bytes()).hexdigest(),
           "relief_manifest_sha256":sha256((relief/"manifest.json").read_bytes()).hexdigest(),

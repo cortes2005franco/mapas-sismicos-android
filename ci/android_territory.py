@@ -1,0 +1,192 @@
+"""Exact offline epicenter jurisdiction from Natural Earth polygons.
+
+Country and admin-1 names are not inferred from the nearest city.
+The real polygon is queried in EPSG:4326; no coordinate is relocated.
+Natural Earth uses its default de facto boundary representation.
+"""
+from pathlib import Path
+from functools import lru_cache
+import sqlite3
+
+FILE="epicenter_territory_v1.sqlite3"
+SCHEMA="natural_earth_admin0_admin1_full_polygon_v1"
+ADMIN_URL="https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_1_states_provinces.zip"
+
+def _path(root):
+    return Path(root)/"admin1"/FILE
+
+def ready(root):
+    path=_path(root)
+    try:
+        with sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True) as con:
+            return con.execute("SELECT value FROM meta WHERE key='schema'").fetchone()==(SCHEMA,)
+    except sqlite3.Error:
+        return False
+
+def _names(fields, level):
+    a={str(k).lower():v for k,v in fields.items()}
+    def get(*keys):
+        for k in keys:
+            v=a.get(k)
+            if v is not None and str(v).strip() not in ("","-99","None"):
+                return str(v).strip()
+        return ""
+    code=get("adm0_a3","gu_a3","sov_a3")
+    if level==0:
+        return code,("Rusia" if code=="RUS" else get("name_es","name","admin","name_long"))
+    name=get("name_es","name","name_en","gn_name")
+    if get("iso_3166_2")=="RU-KAM" or (code=="RUS" and "kamchat" in name.casefold()):
+        name="Krai de Kamchatka"
+    return code,name
+
+def _polygons(g):
+    if g.geom_type=="Polygon":
+        if not g.is_empty and g.area>0:
+            yield g
+    elif hasattr(g,"geoms"):
+        for child in g.geoms:
+            yield from _polygons(child)
+
+def _insert(con,reader,level):
+    from shapely.geometry import shape
+    from shapely import wkb
+    count=0
+    for sr in reader.iterShapeRecords():
+        code,name=_names(sr.record.as_dict(),level)
+        if not name or not code:
+            continue
+        try:
+            g=shape(sr.shape.__geo_interface__)
+            if not g.is_valid:
+                try:
+                    from shapely.validation import make_valid
+                    g=make_valid(g)
+                except ImportError:
+                    g=g.buffer(0)
+        except (ValueError,TypeError):
+            continue
+        for poly in _polygons(g):
+            x0,y0,x1,y1=poly.bounds
+            con.execute("INSERT INTO areas(level,code,name,minx,miny,maxx,maxy,area,wkb) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (level,code,name,x0,y0,x1,y1,poly.area,wkb.dumps(poly)))
+            count+=1
+    return count
+
+def _init(con):
+    con.execute("CREATE TABLE areas(level INTEGER,code TEXT,name TEXT,minx REAL,miny REAL,maxx REAL,maxy REAL,area REAL,wkb BLOB)")
+    con.execute("CREATE INDEX bounds_lat ON areas(level,miny,maxy)")
+    con.execute("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)")
+    con.execute("INSERT INTO meta VALUES('schema',?)",(SCHEMA,))
+
+def prepare(root):
+    import io
+    from urllib.request import Request,urlopen
+    from zipfile import ZipFile
+    from time import sleep
+    import shapefile
+    root=Path(root)
+    db=_path(root)
+    db.parent.mkdir(exist_ok=True)
+    db.unlink(missing_ok=True)
+    country=sorted((root/"country_areas").glob("*.shp"))
+    assert country, "Faltan polígonos de países"
+    with sqlite3.connect(db) as con:
+        _init(con)
+        with shapefile.Reader(str(country[0]),encoding="utf-8") as reader:
+            n0=_insert(con,reader,0)
+        admin=sorted((root/"admin1_areas").glob("*.shp"))
+        if admin:
+            with shapefile.Reader(str(admin[0]),encoding="utf-8") as reader:
+                n1=_insert(con,reader,1)
+        else:
+            for attempt in range(3):
+                try:
+                    with urlopen(Request(ADMIN_URL,headers={"User-Agent":"MapasSismicos/0.4"}),timeout=120) as response:
+                        raw=response.read()
+                    break
+                except OSError:
+                    if attempt==2: raise
+                    sleep(2**attempt)
+            with ZipFile(io.BytesIO(raw)) as z:
+                stem=next(n[:-4] for n in z.namelist() if n.endswith(".shp"))
+                with shapefile.Reader(shp=io.BytesIO(z.read(stem+".shp")),
+                                      shx=io.BytesIO(z.read(stem+".shx")),
+                                      dbf=io.BytesIO(z.read(stem+".dbf")),encoding="utf-8") as reader:
+                    n1=_insert(con,reader,1)
+        assert n0>200 and n1>3000,(n0,n1)
+    assert ready(root)
+    # Build-time gate: real epicenters on multiple continents, ocean and Kamchatka.
+    for lat,lon,code in ((53.719,158.079,"RUS"),(-27.36,-70.33,"CHL"),
+                         (35.68,139.69,"JPN"),(34.05,-118.24,"USA"),
+                         (-33.9,151.2,"AUS")):
+        country,region,actual=territory(root,lat,lon)
+        assert actual==code and country and region,(lat,lon,country,region,actual)
+    assert territory(root,53.719,158.079)[:2]==("Rusia","Krai de Kamchatka")
+    assert territory(root,0,-140)==("","","")
+    print("Epicentro: polígonos reales",n0,n1,"; Rusia/Kamchatka y regresiones mundiales aprobadas",flush=True)
+    return db
+
+def _matches(con,lat,lon,level,code=None):
+    from shapely.geometry import Point
+    from shapely import wkb
+    # For +/-180, query both representations of the same meridian.
+    xs=(lon,-lon) if abs(lon)==180 else (lon,)
+    for x in xs:
+        point=Point(x,lat)
+        sql="SELECT code,name,wkb FROM areas WHERE level=? AND minx<=? AND maxx>=? AND miny<=? AND maxy>=?"
+        args=[level,x,x,lat,lat]
+        if code:
+            sql+=" AND code=?"
+            args.append(code)
+        sql+=" ORDER BY area,code,name"
+        for c,n,raw in con.execute(sql,args):
+            if wkb.loads(raw).covers(point):
+                yield c,n
+
+@lru_cache(maxsize=32)
+def _territory(path,stamp,lat,lon):
+    with sqlite3.connect("file:"+path+"?mode=ro",uri=True) as con:
+        hit=next(_matches(con,lat,lon,0),None)
+        if hit is None:
+            return "","",""
+        code,country=hit
+        region=next(_matches(con,lat,lon,1,code),None)
+        return country,region[1] if region else "",code
+
+def territory(root,lat,lon):
+    if not (-90<=lat<=90 and -180<=lon<=180):
+        raise ValueError("Coordenadas fuera de rango")
+    path=_path(root)
+    if not path.is_file():
+        return "","",""
+    return _territory(str(path),path.stat().st_mtime_ns,float(lat),float(lon))
+
+def focus_label(draw,root,w,h,lat,lon,scale,font_factory):
+    """Always draw country and region near marker, in a reserved text box."""
+    country,region,_=territory(root,lat,lon)
+    if not country:
+        return "", "", None
+    lines=[country.upper()]
+    if region and region.casefold()!=country.casefold():
+        lines.append(region)
+    # Keep clear of the complete outer ring (including 200% icon).
+    cy=h/2+max(30,int(w*.055))*scale+w*.012
+    stroke=max(1,round(w/800))
+    blocks=[]
+    for i,line in enumerate(lines):
+        sz=max(12,round(w*(.018 if i==0 else .014)))
+        while True:
+            font=font_factory(sz)
+            box=draw.textbbox((0,0),line,font=font,stroke_width=stroke)
+            tw,th=box[2]-box[0],box[3]-box[1]
+            if tw<=w*.85 or sz<=10:
+                break
+            sz-=1
+        x=(w-tw)/2
+        draw.text((x-box[0],cy-box[1]),line,font=font,
+                  fill=(255,255,255,255),stroke_width=stroke,stroke_fill=(10,18,25,255))
+        blocks.append((x-3,cy-3,x+tw+3,cy+th+3))
+        cy+=th+w*.004
+    bounds=(min(x[0] for x in blocks),min(x[1] for x in blocks),
+            max(x[2] for x in blocks),max(x[3] for x in blocks))
+    return country,region,bounds

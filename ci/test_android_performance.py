@@ -326,3 +326,36 @@ def test_marker_defaults_are_identical_and_sizes_are_centered():
     src=(Path(__file__).resolve().parents[1]/"main.py").read_text()
     assert "request_key=(lat,lon,span,tuple(res),style,marker,percent)" in src
     assert "notify=self._status,icon=marker,icon_percent=percent)" in src
+
+
+
+def test_epicenter_territory_exact_polygon_and_label(tmp_path):
+    import sqlite3
+    from shapely.geometry import box,Polygon
+    from shapely import wkb
+    from PIL import Image,ImageDraw
+    from android_territory import _path,_init,territory,focus_label
+    from android_editorial_labels import _font
+    db=_path(tmp_path)
+    db.parent.mkdir()
+    with sqlite3.connect(db) as con:
+        _init(con)
+        outer=Polygon([(150,50),(165,50),(165,60),(150,60)],
+                      holes=[[(155,55),(156,55),(156,56),(155,56)]])
+        for level,code,name,poly in ((0,"RUS","Rusia",outer),
+                 (1,"RUS","Krai de Kamchatka",box(157,52,160,55)),
+                 (1,"XXX","Wrong",box(158,53,159,54)),
+                 (0,"JPN","Japón",box(138,34,141,37))):
+            x0,y0,x1,y1=poly.bounds
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                (level,code,name,x0,y0,x1,y1,poly.area,wkb.dumps(poly)))
+    assert territory(tmp_path,53.719,158.079)==("Rusia","Krai de Kamchatka","RUS")
+    assert territory(tmp_path,55.5,155.5)==("","","")
+    assert territory(tmp_path,35.68,139.69)==("Japón","","JPN")
+    assert territory(tmp_path,0,-140)==("","","")
+    for scale in (1,1.1,1.25,1.5,1.75,2):
+        canvas=Image.new("RGBA",(2160,2700))
+        country,region,bounds=focus_label(ImageDraw.Draw(canvas),tmp_path,*canvas.size,53.719,158.079,scale,_font)
+        assert (country,region)==("Rusia","Krai de Kamchatka")
+        assert bounds[1]>1350+int(2160*.055)*scale
+        assert canvas.getbbox() is not None

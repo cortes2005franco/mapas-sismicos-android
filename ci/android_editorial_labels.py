@@ -247,6 +247,10 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             grid.setdefault(k,[]).append(b)
     for box in occupied:
         reserve(box)
+    from android_territory import focus_label
+    focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font)
+    if focus_box is not None:
+        reserve(focus_box)
     def intersects(a,b):
         return a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]
     def overlaps(b):
@@ -338,6 +342,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     # that would cover a city. No invented centroid or country coordinate.
     if span_km>2800:
         for name,clat,clon in country_names(root):
+            if focus_country and norm(name)==norm(focus_country):
+                continue
             dl=(clon-lon+180)%360-180
             if abs(dl)>os/2 or abs(clat-lat)>ls/2:
                 continue

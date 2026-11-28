@@ -103,7 +103,8 @@ def base_ready(data_dir):
     from android_fast_relief import relief_ready
     from android_editorial_labels import ready as editorial_labels_ready
     from android_region_borders import ready as regional_ready
-    return (regional_ready(data_dir) and all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
+    from android_territory import ready as territory_ready
+    return (territory_ready(data_dir) and regional_ready(data_dir) and all(ready(data_dir,k) for k in REQUIRED_BASE_LAYERS)
             and atlas_ready(data_dir) and relief_ready(data_dir)
             and editorial_ready(data_dir) and editorial_coast_ready(data_dir)
             and editorial_labels_ready(data_dir)
@@ -124,6 +125,8 @@ def _ensure_cartography(data_dir,status=None):
     dest.mkdir(parents=True,exist_ok=True)
     if packaged_atlas_present():
         if status: status('Preparando mapas mundiales incluidos...')
+        from offline_reference_palette import atlas_ready,editorial_ready
+        refresh_imagery=not (atlas_ready(dest) and editorial_ready(dest))
         with bundled_atlas(dest) as archive:
             entries=[x for x in archive.infolist() if not x.is_dir()]
             if not entries or sum(x.file_size for x in entries)>2_000_000_000:
@@ -136,7 +139,7 @@ def _ensure_cartography(data_dir,status=None):
                     or Path(parts[1]).suffix.lower() not in (suffixes | {'.json'})):
                     raise ValueError('Archivo inesperado en el atlas: '+entry.filename)
                 output=dest/parts[0]/parts[1]
-                if output.is_file() and output.stat().st_size==entry.file_size:
+                if output.is_file() and output.stat().st_size==entry.file_size and not (refresh_imagery and parts[0] in ('satellite_world','editorial_v1')):
                     if output.name!='geonames_fast.sqlite3':
                         continue
                     from android_editorial_labels import ready as labels_ready
@@ -217,6 +220,15 @@ def _check_atlas(app,engine,Image):
     from android_editorial_labels import visible_rows,ready as labels_ready
     from offline_reference_palette import editorial_ready
     assert labels_ready(app.data_dir) and editorial_ready(app.data_dir)
+    from android_territory import territory,focus_label
+    from android_editorial_labels import _font
+    from PIL import ImageDraw
+    assert territory(app.data_dir,53.719,158.079)[:2]==('Rusia','Krai de Kamchatka')
+    assert territory(app.data_dir,0,-140)==('','','')
+    for percent in (1,2):
+        marker=Image.new('RGBA',(2160,2700))
+        country,region,bounds=focus_label(ImageDraw.Draw(marker),app.data_dir,*marker.size,53.719,158.079,percent,_font)
+        assert (country,region)==('Rusia','Krai de Kamchatka') and bounds and marker.getbbox()
     near=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,2800)
     far=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,6000)
     near_names={r[0] for r in near}
@@ -406,6 +418,7 @@ def _check_report_coordinates():
     shutil.copyfile('ci/offline_reference_palette.py', ROOT/'offline_reference_palette.py')
     shutil.copyfile('ci/android_fast_relief.py', ROOT/'android_fast_relief.py')
     shutil.copyfile('ci/android_editorial_labels.py',ROOT/'android_editorial_labels.py')
+    shutil.copyfile('ci/android_territory.py',ROOT/'android_territory.py')
     shutil.copyfile('ci/android_coord_text.py', ROOT/'mobile_coord_text.py')
     shutil.copyfile('ci/android_fast_coast.py', ROOT/'android_fast_coast.py')
     shutil.copyfile('ci/android_country_borders.py',ROOT/'android_country_borders.py')
@@ -606,7 +619,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.3','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.4','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'
@@ -634,6 +647,8 @@ def bundle():
     from android_region_borders import prepare as prepare_regions,ready as regional_ready
     region_dir=prepare_regions(folder)
     assert regional_ready(folder)
+    from android_territory import prepare as prepare_territory
+    prepare_territory(folder)
     build_index(folder,ROOT)
     prepare_relief(folder)
     assert relief_ready(folder), 'No se pudo preparar relieve Natural Earth real'
@@ -676,6 +691,7 @@ def bundle():
         assert len([n for n in check.namelist() if n.startswith('relief_fast/ne_relief_r') and n.endswith('.jpg')])==72
         assert 'cities/geonames_fast.sqlite3' in check.namelist()
         assert 'admin1/ne_admin1_v1.sqlite3' in check.namelist()
+        assert 'admin1/epicenter_territory_v1.sqlite3' in check.namelist()
         assert 'relief_fast/manifest.json' in check.namelist()
         assert 'editorial_v1/manifest.json' in check.namelist()
         assert len([n for n in check.namelist() if n.startswith('editorial_v1/ed_r') and n.endswith('.jpg')])==72
