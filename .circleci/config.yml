@@ -1,0 +1,120 @@
+version: 2.1
+
+jobs:
+  pruebas-python:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Preparar dependencias y adaptar el proyecto
+          command: |
+            python -m pip install --upgrade pytest "Pillow>=10,<13" pyshp shapely
+            bash ci/circle_prepare.sh
+      - run:
+          name: Ejecutar todas las pruebas Python
+          command: cd mapas_sismicos_android_ci_v36 && bash probar_antes_de_compilar.sh
+
+  compilar-apk:
+    machine:
+      image: ubuntu-2404:2026.05.1
+    resource_class: large
+    steps:
+      - checkout
+      - run:
+          name: Instalar dependencias y aplicar los cambios
+          command: |
+            sudo apt-get update -qq
+            sudo apt-get install -y python3-venv fonts-dejavu-core unzip
+            python3 -m venv /tmp/mapas-venv
+            source /tmp/mapas-venv/bin/activate
+            python -m pip install "Pillow>=10,<13" pyshp shapely
+            bash ci/circle_prepare.sh
+      - run:
+          name: Construir el atlas y la APK ARM64 + x86_64
+          no_output_timeout: 20m
+          command: |
+            source /tmp/mapas-venv/bin/activate
+            bash ci/circle_compile.sh
+      - persist_to_workspace:
+          root: circle-output
+          paths:
+            - Mapas-Sismicos-Android.apk
+            - SHA256SUMS
+
+  emulador-android:
+    parameters:
+      api:
+        type: integer
+    machine:
+      image: android:2026.10.1
+    resource_class: medium
+    steps:
+      - checkout
+      - attach_workspace:
+          at: circle-output
+      - run:
+          name: Instalar y probar Android << parameters.api >>
+          no_output_timeout: 20m
+          command: bash ci/circle_emulator.sh << parameters.api >>
+      - store_artifacts:
+          path: mapas_sismicos_android_ci_v36/ci_resultados
+          destination: resultados-android
+      - store_artifacts:
+          path: /tmp/mapas-emulator
+          destination: arranque-emulador
+
+  apk-comprobada:
+    docker:
+      - image: cimg/base:stable
+    resource_class: small
+    steps:
+      - attach_workspace:
+          at: circle-output
+      - run:
+          name: Comprobar integridad de la APK aprobada por ambos emuladores
+          command: cd circle-output && sha256sum -c SHA256SUMS
+      - store_artifacts:
+          path: circle-output/Mapas-Sismicos-Android.apk
+          destination: Mapas-Sismicos-Android.apk
+      - store_artifacts:
+          path: circle-output/SHA256SUMS
+          destination: SHA256SUMS
+
+workflows:
+  compilar-y-verificar:
+    jobs:
+      - pruebas-python:
+          filters:
+            branches:
+              only: main
+      - compilar-apk:
+          requires:
+            - pruebas-python
+          filters:
+            branches:
+              only: main
+      - emulador-android:
+          name: android-10
+          api: 29
+          requires:
+            - compilar-apk
+          filters:
+            branches:
+              only: main
+      - emulador-android:
+          name: android-14
+          api: 34
+          requires:
+            - compilar-apk
+          filters:
+            branches:
+              only: main
+      - apk-comprobada:
+          requires:
+            - android-10
+            - android-14
+          filters:
+            branches:
+              only: main
