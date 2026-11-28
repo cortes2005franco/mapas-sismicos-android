@@ -416,3 +416,43 @@ def test_zoom_density_and_icon_never_move_city(tmp_path):
     assert any(abs(dx-x)<1e-6 and abs(dy-y)<1e-6 for dx,dy in first.dots)
     assert any(abs(dx-x)<1e-6 and abs(dy-y)<1e-6 for dx,dy in second.dots)
     assert "Taltal" in first.texts and first.texts["Taltal"]==second.texts["Taltal"]
+
+
+
+def test_priority_requested_cities_and_region_names():
+    from android_editorial_labels import display_rows,EXTRA_CITIES
+    from android_territory import _region_display
+    rows=[(n,35,-116,1000,"US","CA","PPL",6) for n in EXTRA_CITIES["US"]]
+    rows += [("Capital "+str(i),35,-115,1000000+i,"US",str(i),"PPLA",2) for i in range(40)]
+    assert {"Los Ángeles","Las Vegas"}<={r[0] for r in display_rows(rows,35,-117,8500)}
+    assert _region_display("USA","California")=="California"
+    assert _region_display("MEX","Yucatan")=="Yucatán"
+    assert _region_display("MEX","Chiapas")=="Chiapas"
+    assert _region_display("MEX","Oaxaca")=="Oaxaca"
+    assert _region_display("RUS","Magadan")=="Magadán"
+    assert _region_display("RUS","Krai de Kamchatka")=="Krai de Kamchatka"
+
+
+def test_small_country_polygons_and_region_candidates(tmp_path):
+    from android_territory import _init,_path,area_label_candidates
+    from shapely.geometry import box,Point
+    from shapely import wkb
+    db=_path(tmp_path)
+    db.parent.mkdir()
+    polygons=[(0,"SLV","El Salvador",box(-90,13,-88,14)),
+              (0,"NIC","Nicaragua",box(-87,11,-83,15)),
+              (0,"CRI","Costa Rica",box(-86,8,-82,10)),
+              (1,"MEX","Chiapas",box(-94,15,-91,18)),
+              (1,"USA","California",box(-124,32,-114,42))]
+    with sqlite3.connect(db) as con:
+        _init(con)
+        for level,code,name,poly in polygons:
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                        (level,code,name,*poly.bounds,poly.area,wkb.dumps(poly)))
+    countries=area_label_candidates(tmp_path,13,-87,45,45,0)
+    assert {r[2] for r in countries}=={"SLV","NIC","CRI"}
+    for _,name,code,points in countries:
+        poly=next(p for _,c,_,p in polygons if c==code)
+        assert all(poly.covers(Point(lon,lat)) for lat,lon in points)
+    regions=area_label_candidates(tmp_path,20,-100,60,80,1)
+    assert {"Chiapas","California"}<={r[1] for r in regions}

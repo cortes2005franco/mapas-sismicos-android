@@ -42,7 +42,34 @@ SPECIAL_IDS={"Pisagua":"3875795","Tortel":"3869485","Puerto Edén":"3892075",
 # Country AQ is geographical, not a claim of sovereignty.
 VILLA=("9072762","Villa Las Estrellas",-62.20001,-58.96109,150,"AQ","","PPL")
 CAPITAL={"PPLC","PPLA"}
-SCHEMA="editorial_v3_regional_priority"
+SCHEMA="editorial_v4_regional_priority"
+# Explicit editorial exceptions to the first-order-capital policy.
+# Values are original GeoNames names/aliases, not invented coordinates.
+EXTRA_CITIES={
+    "US":{"Los Ángeles":("Los Angeles",),"Las Vegas":("Las Vegas",)},
+    "PE":{"Ica":("Ica",),"Huancayo":("Huancayo",)},
+    "RU":{"Petropávlovsk-Kamchatski":("Petropavlovsk-Kamchatsky","Petropavlovsk-Kamchatskiy","Petropavlovsk-Kamchatskij"),
+          "Magadán":("Magadan",),"Anádyr":("Anadyr",),
+          "Yakutsk":("Yakutsk",),"Jabárovsk":("Khabarovsk",),
+          "Vladivostok":("Vladivostok",),"Yuzhno-Sajalinsk":("Yuzhno-Sakhalinsk",)}
+}
+def required_city(row):
+    name,_,_,_,country,*_=row
+    return (country=="CL" and name in {"Arica","Taltal"}) or name in EXTRA_CITIES.get(country,{})
+
+def choose_extras(rows):
+    result={}
+    for country,places in EXTRA_CITIES.items():
+        pool=[r for r in rows if r[5]==country]
+        for label,aliases in places.items():
+            keys={norm(x) for x in (label,*aliases)}
+            matches=[r for r in pool if norm(r[1]) in keys or norm(r[8]) in keys]
+            if not matches:
+                matches=[r for r in pool if keys.intersection(map(norm,r[9].split(",")))]
+            if not matches:
+                raise ValueError("Falta localidad editorial GeoNames: "+country+" "+label)
+            result[(country,label)]=max(matches,key=lambda r:(r[4],r[7] in CAPITAL))
+    return result
 def norm(value):
     return "".join(c for c in unicodedata.normalize("NFKD",value.casefold())
                    if not unicodedata.combining(c)).strip()
@@ -128,6 +155,10 @@ def build_editorial(con,folder):
             add(row,4,"Tacna")
         else:
             add(row,2 if row[7]=="PPLA" else 3)
+    # Include requested non-capital cities, preserving their genuine feature
+    # class and coordinates. National and regional capital records remain.
+    for (_,label),row in choose_extras(rows).items():
+        add(row,6,label)
     # GeoNames cities1000 may omit Pisagua, Tortel or Puerto Edén. Read the
     # full CL file at build time; the phone only receives this compact index.
     chile=country_rows("CL")
@@ -214,8 +245,8 @@ def display_rows(rows,lat,lon,span_km):
         d=math.hypot(r[1]-lat,((r[2]-lon+180)%360-180)*max(.08,math.cos(math.radians(lat))))
         # National capitals and Taltal (explicit editorial request) retain
         # priority. Near epicenters, nearby requested places outrank extras.
-        return (r[6]=="PPLC" or r[0]=="Santiago",
-                r[0]=="Taltal" and r[4]=="CL",
+        return (required_city(r),
+                r[6]=="PPLC" or r[0]=="Santiago",
                 r[4]=="CL" and r[0] in MANUAL_CAPITALS,
                 r[4]=="CL" and d<4,
                 r[4]=="CL" and r[0] in MANUAL,
@@ -228,7 +259,7 @@ def display_rows(rows,lat,lon,span_km):
     for row in ranked:
         country=row[4]
         cap=(18 if span_km<=3500 else 13 if span_km<=6000 else 10) if country=="CL" else (14 if span_km<=1600 else 9 if span_km<=2800 else 5 if span_km<=6000 else 4)
-        if per_country.get(country,0)>=cap:
+        if per_country.get(country,0)>=cap and not required_city(row):
             continue
         selected.append(row)
         per_country[country]=per_country.get(country,0)+1
@@ -244,7 +275,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     Icon changes may hide a label, never shift that label or its marker.
     Draw the point whenever a city name is drawn, including over outer rings.
     """
-    from android_territory import focus_label,visible_countries
+    from android_territory import focus_label,area_label_candidates
     ls,os=spans(lat,w,h,span_km)
     rows=display_rows(visible_rows(root,lat,lon,w,h,span_km),lat,lon,span_km)
     # Keep the exact epicenter center unobscured. A nearby city dot can
@@ -273,26 +304,64 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font)
     if focus_box is not None:
         occupied.append(focus_box)
-    # Labels placed at a true visible point within each country's polygon,
-    # prioritized before cities. Countries cannot vanish merely because their
-    # global centroid lies beyond the current screen.
-    countries=visible_countries(root,lat,lon,ls,os)
-    for area,name,clat,clon,code in countries:
+    # Reserve fixed labels of explicitly requested cities before placing
+    # polygon labels. They may shrink, but their city point never moves.
+    protected=[]
+    for row in rows:
+        if not required_city(row):
+            continue
+        x=(.5+((row[2]-lon+180)%360-180)/os)*w
+        y=(.5-(row[1]-lat)/ls)*h
+        r=max(2,round(w*.0022))
+        font=_font(max(12,round(w*.011)))
+        tb=draw.textbbox((0,0),row[0],font=font,stroke_width=max(1,round(w/1150)))
+        tw,th=tb[2]-tb[0],tb[3]-tb[1]
+        protected.append((x-tw/2-4,y-r-max(4,round(w*.003))-th-4,x+tw/2+4,y+r+3))
+    def place_area(name,anchors,regional=False):
+        # The anchor of every country/region label is inside its actual
+        # visible polygon. Alternative anchors are allowed ONLY for areas,
+        # never for city names or city dots.
+        initial=max(13,round(w*(.0125 if regional else .017)))
+        minimum=max(10,round(w*(.008 if regional else .009)))
+        for size in dict.fromkeys((initial,round(initial*.83),round(initial*.68),minimum)):
+            font=_font(size)
+            stroke=max(1,round(w/1150))
+            tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
+            tw,th=tb[2]-tb[0],tb[3]-tb[1]
+            for clat,clon in anchors:
+                x=(.5+(clon-lon)/os)*w
+                y=(.5-(clat-lat)/ls)*h
+                tx,ty=x-tw/2,y-th/2
+                b=(tx-3,ty-3,tx+tw+3,ty+th+3)
+                if not fits(b) or circle_hits(b,core) or any(intersects(b,p) for p in protected):
+                    continue
+                draw.text((tx-tb[0],ty-tb[1]),name,font=font,
+                          fill=(241,228,193,255) if regional else (255,246,225,255),
+                          stroke_width=stroke,stroke_fill=(12,19,24,255))
+                occupied.append(b)
+                return True
+        return False
+    # Do not discard small nations by their share of the screen. Place
+    # Central American countries first, then other visible countries.
+    areas=area_label_candidates(root,lat,lon,ls,os,0)
+    central={"GTM","HND","SLV","NIC","CRI","PAN","BLZ"}
+    for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in central,-q[0],q[2])):
         if focus_country and norm(name)==norm(focus_country):
             continue
-        if area/(ls*os)<.0025 and span_km>2800:
+        place_area(name.upper(),anchors)
+    # State names in the US; three requested Mexican states; selected
+    # Russian Far East divisions. Separate budget, not at the expense of
+    # the explicitly requested city dots and names.
+    regions=area_label_candidates(root,lat,lon,ls,os,1)
+    budget=14 if span_km<=1600 else 12 if span_km<=3500 else 10
+    count=0
+    for area,name,code,anchors in regions:
+        if focus_region and norm(name)==norm(focus_region):
             continue
-        x=(.5+(clon-lon)/os)*w
-        y=(.5-(clat-lat)/ls)*h
-        font=_font(max(13,round(w*.017)))
-        tb=draw.textbbox((0,0),name.upper(),font=font,stroke_width=2)
-        tw,th=tb[2]-tb[0],tb[3]-tb[1]
-        tx,ty=x-tw/2,y-th/2
-        b=(tx-3,ty-3,tx+tw+3,ty+th+3)
-        if fits(b) and not circle_hits(b,outer):
-            draw.text((tx-tb[0],ty-tb[1]),name.upper(),font=font,fill=(255,246,225,255),
-                      stroke_width=2,stroke_fill=(12,19,24,255))
-            occupied.append(b)
+        if count>=budget and code!="MEX":
+            continue
+        if place_area(name,anchors,True):
+            count+=1
     # Reserve every eligible dot before laying out city text. No city name
     # may cover another city's point. Fixed font, gap and alignment at a scale.
     points=[]
@@ -307,7 +376,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         # coastal mismatch in the raster, but never place labels on all-ocean.
         if all_water:
             continue
-        if not land_at(x,y) and sea_mask is not None and not (row[4]=="CL" and row[0] in MANUAL):
+        if not land_at(x,y) and sea_mask is not None and not (required_city(row) or (row[4]=="CL" and row[0] in MANUAL)):
             patch=sea_mask.crop((max(0,int(x)-4),max(0,int(y)-4),min(w,int(x)+5),min(h,int(y)+5)))
             if patch.getextrema()[0]>=128:
                 continue
@@ -327,8 +396,19 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         b=(tx-2,ty-2,tx+tw+2,ty+th+2)
         # Never displace labels to avoid a larger icon. Hide conflicting text,
         # but preserve the real dot for a requested city when safely visible.
-        priority_dot=country=="CL" and name=="Taltal"
+        priority_dot=required_city(row)
         show=fits(b) and not circle_hits(b,exact_center if priority_dot else core)
+        if not show and priority_dot:
+            # Keep the fixed alignment, reduce type if the space is narrow.
+            for sz in (max(11,round(w*.0095)),max(10,round(w*.008))):
+                candidate=_font(sz)
+                box=draw.textbbox((0,0),name,font=candidate,stroke_width=stroke)
+                tw,th=box[2]-box[0],box[3]-box[1]
+                tx,ty=x-tw/2,y-r-max(4,round(w*.003))-th
+                b=(tx-2,ty-2,tx+tw+2,ty+th+2)
+                if fits(b) and not circle_hits(b,exact_center):
+                    font,tb,show=candidate,box,True
+                    break
         keep_dot=show or priority_dot
         if keep_dot:
             draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,242,207,255) if rank>=4 else (255,255,255,255),

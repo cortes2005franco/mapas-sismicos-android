@@ -228,3 +228,82 @@ def visible_countries(root,lat,lon,ls,os):
     if not path.is_file():
         return ()
     return _visible_countries(str(path),path.stat().st_mtime_ns,lat,lon,ls,os)
+
+
+
+def _region_display(code,name):
+    import unicodedata
+    key="".join(c for c in unicodedata.normalize("NFKD",name.casefold()) if not unicodedata.combining(c))
+    if code=="USA":
+        return {"california":"California","nevada":"Nevada","arizona":"Arizona",
+                "new mexico":"Nuevo México","new york":"Nueva York","north carolina":"Carolina del Norte",
+                "south carolina":"Carolina del Sur","north dakota":"Dakota del Norte",
+                "south dakota":"Dakota del Sur","west virginia":"Virginia Occidental",
+                "hawaii":"Hawái","oregon":"Oregón"}.get(key,name)
+    if code=="MEX":
+        for fragment,label in (("chiapas","Chiapas"),("oaxaca","Oaxaca"),("yucatan","Yucatán")):
+            if fragment in key:
+                return label
+    if code=="RUS":
+        for fragments,label in ((("kamchat",),"Krai de Kamchatka"),
+              (("magadan",),"Magadán"),(("chukot","chucot"),"Chukotka"),
+              (("sakha","yakut","saja"),"República de Sajá"),
+              (("khabar","jabar"),"Krai de Jabárovsk"),
+              (("primor",),"Krai de Primorie"),(("sakhal","sajal"),"Sajalín"),
+              (("amur",),"Amur")):
+            if any(s in key for s in fragments):
+                return label
+    return ""
+
+
+@lru_cache(maxsize=8)
+def _area_label_candidates(path,stamp,lat,lon,ls,os,level):
+    from shapely.geometry import box,Point
+    from shapely import wkb
+    west,east=lon-os/2,lon+os/2
+    south,north=max(-90,lat-ls/2),min(90,lat+ls/2)
+    if south>=north:
+        return ()
+    best={}
+    with sqlite3.connect("file:"+path+"?mode=ro",uri=True) as con:
+        for shift in (-360,0,360):
+            window=box(west-shift,south,east-shift,north)
+            sql=("SELECT code,name,wkb FROM areas WHERE level=? AND miny<=? AND maxy>=? "
+                 "AND minx<=? AND maxx>=?")
+            if level==1:
+                sql+=" AND code IN ('USA','MEX','RUS')"
+            for code,name,raw in con.execute(sql,(level,north,south,east-shift,west-shift)):
+                label=_region_display(code,name) if level==1 else name
+                if not label:
+                    continue
+                part=wkb.loads(raw).intersection(window)
+                area=part.area
+                if area<=0:
+                    continue
+                k=(code,label) if level==1 else code
+                old=best.get(k)
+                if old is not None and old[0]>=area:
+                    continue
+                point=part.representative_point()
+                x0,y0,x1,y1=part.bounds
+                points=[point]
+                # Compact set of alternate genuine interior anchors. Useful
+                # for narrow countries, clipped polygons and adjacent names.
+                for fy in (.2,.35,.5,.65,.8):
+                    for fx in (.2,.35,.5,.65,.8):
+                        p=Point(x0+(x1-x0)*fx,y0+(y1-y0)*fy)
+                        if part.covers(p):
+                            points.append(p)
+                points[1:]=sorted(points[1:],key=lambda p:p.distance(point))
+                anchors=tuple((p.y,p.x+shift) for p in points)
+                best[k]=(area,label,code,anchors)
+    important={"California","Nevada","Arizona","Texas","Florida","Washington","Oregón",
+               "Chiapas","Oaxaca","Yucatán","Krai de Kamchatka","Magadán","Chukotka",
+               "República de Sajá","Krai de Jabárovsk","Sajalín"}
+    return tuple(sorted(best.values(),key=lambda q:(q[1] not in important,-q[0],q[1])))
+
+def area_label_candidates(root,lat,lon,ls,os,level):
+    path=_path(root)
+    if not path.is_file():
+        return ()
+    return _area_label_candidates(str(path),path.stat().st_mtime_ns,lat,lon,ls,os,level)

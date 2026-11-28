@@ -248,7 +248,10 @@ def _check_atlas(app,engine,Image):
         assert {r[0] for r in con.execute("SELECT name FROM editorial WHERE country='CL' AND rank=5")}==MANUAL_CAPITALS
         assert con.execute("SELECT count(*) FROM editorial WHERE name='Villa Las Estrellas'").fetchone()[0]==1
         assert con.execute("SELECT count(*) FROM editorial WHERE name='Tacna' AND country='PE'").fetchone()[0]==1
-        assert con.execute("SELECT count(*) FROM editorial WHERE country NOT IN ('CL','AQ') AND feature NOT IN ('PPLA','PPLC')").fetchone()[0]==0
+        from android_editorial_labels import EXTRA_CITIES
+        extras={(country,name) for country,places in EXTRA_CITIES.items() for name in places}
+        assert extras<={(r[0],r[1]) for r in con.execute("SELECT country,name FROM editorial")}
+        assert {(r[0],r[1]) for r in con.execute("SELECT country,name FROM editorial WHERE country NOT IN ('CL','AQ') AND feature NOT IN ('PPLA','PPLC')")}<=extras
     world=visible_rows(app.data_dir,-33.9,148.5,2160,2700,2800)
     assert {'Canberra','Sydney','Melbourne'}<={r[0] for r in world}
     assert all(r[6] in ('PPLA','PPLC') for r in world)
@@ -478,20 +481,22 @@ def _check_report_coordinates():
     body=replace(body,"            if not spanish:continue",
         "            if 'drake' in str(english).casefold() or 'drake' in str(spanish).casefold():\n"
         "                spanish='Paso Drake'\n"
-        "            if not spanish:continue","Paso Drake en español")
+        "            if 'gulf of california' in str(english).casefold() or 'golfo de california' in str(spanish).casefold():\n"
+        "                spanish='Golfo de California'\n"
+        "            if not spanish:continue","Paso Drake y Golfo de California en español")
     body=replace(body,"                    if screen_fraction<.035:continue",
         "                    if screen_fraction < (.001 if name=='Paso Drake' else .035):continue",
         "priorizar el paso marítimo visible")
     body=replace(body,"    potential.sort(key=lambda a:(-min(1,a[3]),a[1]))",
-        "    potential.sort(key=lambda a:(a[0]!='Paso Drake',-min(1,a[3]),a[1]))",
+        "    potential.sort(key=lambda a:(a[0] not in ('Paso Drake','Golfo de California'),-min(1,a[3]),a[1]))",
         "prioridad Paso Drake")
     # Only the real Drake polygon is used. Always try it before general
     # ocean names, even at a small scale or a narrow visible portion.
     body=replace(body,"                    if screen_fraction < (.001 if name=='Paso Drake' else .035):continue",
-        "                    if name!='Paso Drake' and screen_fraction<.035:continue","Paso Drake sin umbral de área")
+        "                    if name not in ('Paso Drake','Golfo de California') and screen_fraction<.035:continue","Paso Drake sin umbral de área")
     body=replace(body,
         "        if not options:continue\n        options.sort(key=lambda v:v[0])",
-        """        if not options and name=='Paso Drake':
+        """        if not options and name in ('Paso Drake','Golfo de California'):
             # The standard marine label requires a generous full text box.
             # If that does not fit, try smaller type over the true visible
             # polygon, with denser sampling and no fake geographic anchor.
@@ -629,7 +634,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.4','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.5','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'
