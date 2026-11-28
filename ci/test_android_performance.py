@@ -472,7 +472,7 @@ def test_small_island_country_typography():
     assert area_font_ratio("Barbados",10,12,450)==major
 
 
-def test_country_label_renderer_keeps_island_names_small(tmp_path,monkeypatch):
+def test_caribbean_overview_omits_island_labels_but_close_view_keeps_them(tmp_path,monkeypatch):
     import android_territory
     from android_editorial_labels import draw_labels
     from PIL import Image,ImageDraw
@@ -501,5 +501,41 @@ def test_country_label_renderer_keeps_island_names_small(tmp_path,monkeypatch):
     draw_labels(probe,tmp_path,w,h,9,-66,3500)
     assert probe.sizes["VENEZUELA"]>=36
     for name in ("DOMINICA","SANTA LUCÍA","BARBADOS","FRANCIA","ANGUILA"):
-        assert name in probe.sizes,probe.sizes
-        assert probe.sizes[name]<=19,probe.sizes
+        assert name not in probe.sizes,probe.sizes
+    # Same drawing code at a close scale keeps local geographic labels.
+    from android_editorial_labels import show_country_area
+    assert show_country_area("Dominica","DMA",((15.4,-61.4),),900)
+    assert show_country_area("Francia","FRA",((46,2),),6000)
+    assert show_country_area("Japón","JPN",((35,139),),6000)
+    for name,code in (("Cuba","CUB"),("Haití","HTI"),
+                      ("República Dominicana","DOM"),("Jamaica","JAM"),
+                      ("Trinidad y Tobago","TTO"),("Costa Rica","CRI"),
+                      ("Nicaragua","NIC"),("El Salvador","SLV")):
+        assert show_country_area(name,code,((15,-75),),6000)
+
+
+def test_caribbean_overview_removes_secondary_island_capitals():
+    from android_editorial_labels import display_rows,show_country_area
+    rows=[
+        ("San Juan",18.46,-66.1,400000,"PR","00","PPLC",3),
+        ("Basse-Terre",16,-61.7,11000,"GP","00","PPLC",3),
+        ("Kingstown",13.16,-61.22,12000,"VC","00","PPLC",3),
+        ("Bridgetown",13.1,-59.6,100000,"BB","00","PPLC",3),
+        ("Cayenne",4.94,-52.33,60000,"GF","00","PPLC",3),
+        ("Caracas",10.5,-66.9,1900000,"VE","00","PPLC",3),
+        ("Santo Domingo",18.48,-69.9,900000,"DO","00","PPLC",3),
+        ("Port of Spain",10.66,-61.51,50000,"TT","00","PPLC",3),
+        ("Bogotá",4.71,-74.07,8000000,"CO","00","PPLC",3),
+    ]
+    assert {r[0] for r in display_rows(rows,14.56735,-61.56288,3500)}=={
+        "Caracas","Santo Domingo","Port of Spain","Bogotá"}
+    assert "San Juan" in {r[0] for r in display_rows(rows,18.46,-66.1,900)}
+    for name,code,anchor in (
+        ("Islas Vírgenes de los Estados Unidos","USV",(18.3,-64.9)),
+        ("San Cristóbal y Nieves","KNA",(17.3,-62.7)),
+        ("Isla Serranilla","SER",(15.8,-79.8)),
+        ("Francia","FRA",(4.2,-53.1)),
+        ("Puerto Rico","PRI",(18.2,-66.5))):
+        assert not show_country_area(name,code,(anchor,),6000)
+        assert show_country_area(name,code,(anchor,),900)
+

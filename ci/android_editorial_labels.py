@@ -240,6 +240,49 @@ def _font(size):
 # Continental views retain the national capitals, a small number of major
 # regional seats, and the editorial Chilean cities closest to the epicenter.
 # This is a display policy only; all original geocoded records stay in SQLite.
+# Overview maps of the Caribbean need a hierarchy of geography, not an
+# exhaustive gazetteer. Small sovereign states remain real countries in the
+# atlas; omitting a label is only a cartographic choice, never a change of
+# sovereignty or boundaries. Close views and exact epicenter labels remain.
+CARIBBEAN_DETAIL_MAX_KM=1200
+CARIBBEAN_MINOR_CODES=frozenset({
+    "AIA","ATG","ABW","BHS","BRB","BLM","BES","CYM","CUW","DMA","GLP",
+    "GRD","GUF","KNA","LCA","MAF","MSR","MTQ","PRI","SXM","TCA","USV",
+    "VIR","VGB","VCT","SNA","SER","BRI"
+})
+CARIBBEAN_MINOR_NAMES=frozenset({
+    "islas virgenes de los estados unidos","islas virgenes estadounidenses",
+    "islas virgenes de estados unidos","islas virgenes britanicas",
+    "islas turcas y caicos","islas caiman","isla serranilla","serranilla",
+    "bajo nuevo","bahamas","santa lucia","barbados","dominica",
+    "antigua y barbuda","anguila","montserrat","granada",
+    "san cristobal y nieves","san vicente y las granadinas",
+    "aruba","curazao","puerto rico","bonaire","saba","san eustaquio",
+    "san martin","sint maarten","san bartolome","guadalupe","martinica",
+    "guayana francesa","francia"
+})
+CARIBBEAN_MINOR_CITY_CODES=frozenset({
+    "AI","AG","AW","BS","BB","BL","BQ","KY","CW","DM","GP","GD","GF",
+    "KN","LC","MF","MS","MQ","PR","SX","TC","VI","VG","VC"
+})
+def in_caribbean_label_zone(lat,lon):
+    return 0<=lat<=30 and -90<=((lon+180)%360-180)<=-50
+
+def show_country_area(name,code,anchors,span_km):
+    if span_km<=CARIBBEAN_DETAIL_MAX_KM or not anchors:
+        return True
+    if not all(in_caribbean_label_zone(y,x) for y,x in anchors):
+        return True
+    return code not in CARIBBEAN_MINOR_CODES and norm(name) not in CARIBBEAN_MINOR_NAMES
+
+def show_editorial_city(row,span_km):
+    if span_km<=CARIBBEAN_DETAIL_MAX_KM:
+        return True
+    _,lat,lon,_,code,*_=row
+    if not in_caribbean_label_zone(lat,lon):
+        return True
+    return code not in CARIBBEAN_MINOR_CITY_CODES and code!="FR"
+
 def display_rows(rows,lat,lon,span_km):
     def priority(r):
         d=math.hypot(r[1]-lat,((r[2]-lon+180)%360-180)*max(.08,math.cos(math.radians(lat))))
@@ -252,7 +295,7 @@ def display_rows(rows,lat,lon,span_km):
                 r[4]=="CL" and r[0] in MANUAL,
                 r[0] in {"Tacna","Villa Las Estrellas"},
                 r[3],-d,r[0])
-    ranked=sorted(rows,key=priority,reverse=True)
+    ranked=sorted((r for r in rows if show_editorial_city(r,span_km)),key=priority,reverse=True)
     limit=52 if span_km<=1600 else 42 if span_km<=2800 else 30 if span_km<=3500 else 24 if span_km<=6000 else 20
     per_country={}
     selected=[]
@@ -368,12 +411,14 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                 occupied.append(b)
                 return True
         return False
-    # Do not discard small nations by their share of the screen. Place
-    # Central American countries first, then other visible countries.
+    # Keep Central American mainland countries visible. In wide Caribbean
+    # maps omit minor island/overseas labels instead of shrinking a crowd.
     areas=area_label_candidates(root,lat,lon,ls,os,0)
     central={"GTM","HND","SLV","NIC","CRI","PAN","BLZ"}
     for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in central,-area_font_ratio(q[1],q[0],ls*os,span_km,q[3]),-q[0],q[2])):
         if focus_country and norm(name)==norm(focus_country):
+            continue
+        if not show_country_area(name,code,anchors,span_km):
             continue
         place_area(name.upper(),anchors,ratio=area_font_ratio(name,area,ls*os,span_km,anchors))
     # State names in the US; three requested Mexican states; selected
