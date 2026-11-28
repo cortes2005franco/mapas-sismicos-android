@@ -297,3 +297,32 @@ def test_required_coastal_capital_does_not_disappear_when_label_must_move_inland
     assert draw_labels(probe,tmp_path,w,h,lat,lon,2800,sea_mask=sea)==["Valparaíso"]
     assert probe.dots[0]==pytest.approx((x,y),abs=1e-6)
     assert probe.lines and probe.lines[0][:2]==pytest.approx((x,y),abs=1e-6)
+
+
+def test_marker_defaults_are_identical_and_sizes_are_centered():
+    from android_epicenter import ICON_NAMES,SIZE_VALUES,selection,paint
+    import engine
+    from PIL import Image,ImageDraw
+    assert selection()==("classic",100)
+    assert selection(ICON_NAMES[1],"175%")==("alternate",175)
+    assert SIZE_VALUES[0]=="100%"
+    w,h=2160,2700
+    original=Image.new("RGBA",(w,h))
+    engine._rings(ImageDraw.Draw(original),w/2,h/2,max(30,int(w*.055)))
+    default=paint(Image.new("RGBA",(w,h)),engine._rings)
+    assert original.tobytes()==default.tobytes()
+    for kind in ("classic","alternate"):
+        bounds=[]
+        for value in (100,150,200):
+            im=paint(Image.new("RGBA",(w,h)),engine._rings,kind,value)
+            b=im.getbbox()
+            assert b is not None and im.getpixel((w//2,h//2))[3]>0
+            assert abs((b[0]+b[2])/2-w/2)<4
+            assert abs((b[1]+b[3])/2-h/2)<4
+            bounds.append(b[2]-b[0])
+        assert bounds[0]<bounds[1]<bounds[2]
+    with pytest.raises(ValueError): selection("otro","100%")
+    with pytest.raises(ValueError): paint(Image.new("RGBA",(w,h)),engine._rings,"classic",999)
+    src=(Path(__file__).resolve().parents[1]/"main.py").read_text()
+    assert "request_key=(lat,lon,span,tuple(res),style,marker,percent)" in src
+    assert "notify=self._status,icon=marker,icon_percent=percent)" in src

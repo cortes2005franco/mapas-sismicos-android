@@ -121,7 +121,10 @@ def _editorial_engine(source):
     )
     new_labels=(
         " if _editorial_labels_enabled:\n"
-        "  _draw_editorial(draw,DATA,w,h,lat,lon,span_km)\n"
+        "  if icon_percent==100:\n"
+        "   _draw_editorial(draw,DATA,w,h,lat,lon,span_km)\n"
+        "  else:\n"
+        "   _draw_editorial(draw,DATA,w,h,lat,lon,span_km,epicenter_scale=icon_percent/100)\n"
         " elif span_km>=SPAN_MIN:\n"
         "  draw_labels(draw,DATA,lat,lon,(w,h),span_km,country_info)\n"
         " else:\n"
@@ -192,6 +195,15 @@ def apply(root):
         ),
         source)
     assert border_calls==1, f"Motor geográfico incompatible: render_background={border_calls}"
+    source=replace_once(source,
+        'def generate(lat,lon,resolution=(2160,2700),span_km=450,output=None,style="natural_i",notify=None):',
+        'def generate(lat,lon,resolution=(2160,2700),span_km=450,output=None,style="natural_i",notify=None,*,icon="classic",icon_percent=100):',
+        "selector de icono en motor")
+    source=replace_once(source,
+        " _rings(od,w/2,h/2,max(30,int(w*.055)))",
+        " from android_epicenter import paint as _paint_epicenter\n"
+        " _paint_epicenter(overlay,_rings,icon,icon_percent)",
+        "icono centrado con tamaño configurable")
     engine.write_text(_editorial_engine(_fast_png_export(source)), encoding="utf-8")
 
     country = root / "continental.py"
@@ -254,6 +266,17 @@ def apply(root):
                         "from mobile_style_names import STYLES, UI_STYLES",
                         "único estilo cartográfico visible")
     source=_one_style_spinner(source)
+    source=replace_once(source,
+        "        body.add_widget(self.style)\n",
+        "        body.add_widget(self.style)\n"
+        "        from android_epicenter import ICON_NAMES, SIZE_VALUES\n"
+        "        label('Icono del epicentro')\n"
+        "        self.epicenter_icon=Spinner(text=ICON_NAMES[0],values=ICON_NAMES,size_hint_y=None,height=dp(49))\n"
+        "        body.add_widget(self.epicenter_icon)\n"
+        "        label('Tamaño del icono')\n"
+        "        self.epicenter_size=Spinner(text='100%',values=SIZE_VALUES,size_hint_y=None,height=dp(49))\n"
+        "        body.add_widget(self.epicenter_size)\n",
+        "selectores de icono y porcentaje")
     # Accept full pasted emergency bulletins, dates, descriptions and line breaks.
     # Parsing happens only when Generate is tapped; the raw text stays editable.
     source = replace_once(source,
@@ -377,6 +400,27 @@ def apply(root):
         "            print(f'MAPAS_UI_LISTA python_segundos={elapsed:.3f}',flush=True)\n"
         "        Clock.schedule_once(first_frame,0)\n",
         "marcar interfaz disponible antes del atlas")
+    # Read widget state on the UI thread; background generation uses only
+    # immutable values. Cache must include both choices.
+    source=replace_once(source,
+        "    def generate(self,*args):\n        try:lat,lon,span,res,style=self._selected()\n        except ValueError as exc:",
+        "    def generate(self,*args):\n"
+        "        try:\n"
+        "            lat,lon,span,res,style=self._selected()\n"
+        "            from android_epicenter import selection as marker_selection\n"
+        "            marker,percent=marker_selection(self.epicenter_icon.text,self.epicenter_size.text)\n"
+        "        except ValueError as exc:",
+        "capturar selección de icono")
+    source=replace_once(source,
+        "            request_key=(lat,lon,span,tuple(res),style)",
+        "            request_key=(lat,lon,span,tuple(res),style,marker,percent)",
+        "caché incluye icono y porcentaje")
+    source=replace_once(source,
+        "                path=generate(lat,lon,resolution=res,span_km=span,style=style,output=target,\n"
+        "                              notify=self._status)",
+        "                path=generate(lat,lon,resolution=res,span_km=span,style=style,output=target,\n"
+        "                              notify=self._status,icon=marker,icon_percent=percent)",
+        "generar PNG con el icono seleccionado")
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 3  # smoke, generate, deferred warm-up
     main.write_text(source, encoding="utf-8")

@@ -206,7 +206,7 @@ def _font(size):
             return ImageFont.truetype(str(path),size)
     return ImageFont.load_default()
 
-def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None):
+def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0):
     """Whitelist-first, strictly collision-free layout at every scale.
 
     Keep the exact geographic marker and try small, local text offsets.
@@ -217,7 +217,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None):
     # The actual map already has its red epicenter. Protect the solid center
     # but permit precise city labels above it, over the thin outer rings.
     # City coordinates and marker anchors are NEVER changed.
-    radius=w*.019
+    radius=w*.019*epicenter_scale
     occupied=[(w/2-radius,h/2-radius,w/2+radius,h/2+radius),(0,h-w*.014,w,h)]
     if sea_mask is None and (Path(root)/"editorial_v1"/"coast_r00_c00.png").is_file():
         from offline_reference_palette import editorial_ocean_mask

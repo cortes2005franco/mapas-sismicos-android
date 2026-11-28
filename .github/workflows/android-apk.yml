@@ -15,6 +15,8 @@ on:
       - ci/test_android_borders.py
       - ci/android_city_index.py
       - ci/android_editorial_labels.py
+      - ci/android_epicenter.py
+      - ci/epicentro_alternativo.png
       - ci/test_android_performance.py
       - ci/test_android_coord_text.py
       - ci/offline_reference_palette.py

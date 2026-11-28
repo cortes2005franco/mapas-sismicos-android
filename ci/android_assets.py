@@ -247,6 +247,29 @@ def _check_atlas(app,engine,Image):
     marine=Image.new('RGB',(2160,2700))
     drake=render_marine_labels(ImageDraw.Draw(marine),app.data_dir,-58,-65,(2160,2700),2800)
     assert any(name=='Paso Drake' for name,_,_ in drake),drake
+    for scale in (250,450,900,1200,1600,2200,2800,3500,6000,8500):
+        layer=Image.new('RGB',(2160,2700))
+        labels=render_marine_labels(ImageDraw.Draw(layer),app.data_dir,-58,-65,layer.size,scale)
+        assert any(name=='Paso Drake' for name,_,_ in labels),(scale,labels)
+    from android_epicenter import ICON_NAMES,SIZE_VALUES
+    assert app.epicenter_icon.text==ICON_NAMES[0] and tuple(app.epicenter_icon.values)==ICON_NAMES
+    assert app.epicenter_size.text=='100%' and tuple(app.epicenter_size.values)==SIZE_VALUES
+    from android_epicenter import paint
+    for kind in ('classic','alternate'):
+        for percent in (100,150,200):
+            marker=Image.new('RGBA',(2160,2700))
+            paint(marker,engine._rings,kind,percent)
+            assert marker.getbbox() and marker.getpixel((1080,1350))[3]>0
+    for kind,percent in (('classic',150),('alternate',100),('alternate',200)):
+        path=Path(app.user_data_dir)/f'epicentro_opcion_{kind}_{percent}.png'
+        try:
+            result=engine.generate(-58,-65,resolution=(2160,2700),span_km=900,
+                         style='sentinel_2016',output=path,icon=kind,icon_percent=percent)
+            with Image.open(result) as im:
+                assert im.size==(2160,2700)
+                im.verify()
+        finally:
+            path.unlink(missing_ok=True)
     # Distinct real 2K request, not an exact-repeat cache hit. Include PNG
     # decoding/thumbnail to measure the same user-visible path.
     target=Path(app.user_data_dir)/'editorial_nativo_2k.png'
@@ -394,6 +417,11 @@ def _check_report_coordinates():
         raise FileNotFoundError('Install fonts-dejavu-core before packaging')
     assets=ROOT/'assets'
     assets.mkdir(exist_ok=True)
+    shutil.copyfile('ci/android_epicenter.py',ROOT/'android_epicenter.py')
+    shutil.copyfile('ci/epicentro_alternativo.png',assets/'epicentro_alternativo.png')
+    # Exact integrity check of the optimized transparent source artwork.
+    import hashlib
+    assert hashlib.sha256((assets/'epicentro_alternativo.png').read_bytes()).hexdigest()=='72db3542a5d14af7a8571fe304973731d7bfa7c54a6572d7361d0c5d53d2325f'
     shutil.copyfile(font,assets/'DejaVuSans-Bold.ttf')
     regular=font.with_name('DejaVuSans.ttf')
     if not regular.is_file():
@@ -434,6 +462,42 @@ def _check_report_coordinates():
     body=replace(body,"    potential.sort(key=lambda a:(-min(1,a[3]),a[1]))",
         "    potential.sort(key=lambda a:(a[0]!='Paso Drake',-min(1,a[3]),a[1]))",
         "prioridad Paso Drake")
+    # Only the real Drake polygon is used. Always try it before general
+    # ocean names, even at a small scale or a narrow visible portion.
+    body=replace(body,"                    if screen_fraction < (.001 if name=='Paso Drake' else .035):continue",
+        "                    if name!='Paso Drake' and screen_fraction<.035:continue","Paso Drake sin umbral de área")
+    body=replace(body,
+        "        if not options:continue\n        options.sort(key=lambda v:v[0])",
+        """        if not options and name=='Paso Drake':
+            # The standard marine label requires a generous full text box.
+            # If that does not fit, try smaller type over the true visible
+            # polygon, with denser sampling and no fake geographic anchor.
+            for small in (max(10,round(fontsize*.82)),max(9,round(fontsize*.65))):
+                font_small=ImageFont.truetype(font_path,small) if Path(font_path).exists() else ImageFont.load_default()
+                bb=draw.textbbox((0,0),text,font=font_small,stroke_width=1)
+                tw,th=bb[2]-bb[0],bb[3]-bb[1]
+                candidates=[geom.representative_point()]
+                for gy in (.1,.2,.35,.5,.65,.8,.9):
+                    for gx in (.1,.2,.35,.5,.65,.8,.9):
+                        candidates.append(Point(minx+(maxx-minx)*gx,miny+(maxy-miny)*gy))
+                for point in candidates:
+                    if not geom.covers(point): continue
+                    x=w*(point.x-west)/lon_span
+                    y=h*(north-point.y)/lat_span
+                    rect=(x-tw/2-2,y-th/2-2,x+tw/2+2,y+th/2+2)
+                    if rect[0]<2 or rect[2]>w-2 or rect[1]<2 or rect[3]>h-2: continue
+                    if not(rect[2]<w*.42 or rect[0]>w*.58 or rect[3]<h*.435 or rect[1]>h*.565): continue
+                    dx=(tw/2+2)/w*lon_span
+                    dy=(th/2+2)/h*lat_span
+                    if not all(geom.covers(Point(point.x+i*dx,point.y+j*dy)) for i in (-1,1) for j in (-1,1)): continue
+                    draw.text((x-tw/2-bb[0],y-th/2-bb[1]),text,font=font_small,fill=(215,236,247),stroke_width=1,stroke_fill=(28,48,64))
+                    occupied.append(rect);names.add(name.casefold())
+                    drawn.append((name,round(x),round(y)))
+                    break
+                if name.casefold() in names: break
+            if name.casefold() in names: continue
+        if not options:continue
+        options.sort(key=lambda v:v[0])""","Paso Drake con ajuste de tipografía")
     marine.write_text(body,encoding='utf-8')
     assert matched>=1, 'City font loader changed; inspect font embedding'
 
@@ -542,7 +606,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.2','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.3','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'
