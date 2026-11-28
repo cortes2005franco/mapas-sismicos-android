@@ -31,9 +31,20 @@ jobs:
             source /tmp/mapas-venv/bin/activate
             python -m pip install "Pillow>=10,<13" pyshp shapely
             bash ci/circle_prepare.sh
+      - restore_cache:
+          keys:
+            - mapas-ndk-r28c-a7b54a5-linux-v1
+      - run:
+          name: Descargar y verificar Android NDK r28c
+          no_output_timeout: 5m
+          command: bash ci/circle_ndk.sh
+      - save_cache:
+          key: mapas-ndk-r28c-a7b54a5-linux-v1
+          paths:
+            - ~/.cache/mapas-ndk
       - run:
           name: Construir el atlas y la APK ARM64 + x86_64
-          no_output_timeout: 20m
+          no_output_timeout: 35m
           command: |
             source /tmp/mapas-venv/bin/activate
             bash ci/circle_compile.sh
