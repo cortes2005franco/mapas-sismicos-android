@@ -220,14 +220,15 @@ def _check_atlas(app,engine,Image):
     near=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,2800)
     far=visible_rows(app.data_dir,-28.02,-70.06,2160,2700,6000)
     near_names={r[0] for r in near}
-    assert {'Copiapó','Caldera','Vallenar','Huasco','La Serena','Ovalle','Illapel','Los Vilos','Valparaíso','Los Andes'}<=near_names,near_names
-    assert not {'Diego de Almagro','Coquimbo','San Felipe','Quillota','Viña del Mar'} & near_names
+    assert {'Copiapó','Vallenar','La Serena','Ovalle','Illapel','Valparaíso'}<=near_names,near_names
+    assert not {'Diego de Almagro','Coquimbo','San Felipe','Quillota','Viña del Mar','Caldera','Huasco','Los Vilos','Los Andes'} & near_names
     assert {'Copiapó','La Serena','Valparaíso','Santiago'}<={r[0] for r in far}
-    from android_editorial_labels import MANUAL
-    assert {'Caldera','Huasco','Los Vilos'}<={r[0] for r in far}
+    from android_editorial_labels import MANUAL,MANUAL_CAPITALS,draw_labels
+    assert {'Calama','Taltal','Vallenar','Ovalle','Illapel'}<={r[0] for r in far}
     assert all(r[0] in MANUAL for r in far if r[4]=='CL')
     with sqlite3.connect(str(db)) as con:
         assert {r[0] for r in con.execute("SELECT name FROM editorial WHERE country='CL'")}==MANUAL
+        assert {r[0] for r in con.execute("SELECT name FROM editorial WHERE country='CL' AND rank=5")}==MANUAL_CAPITALS
         assert con.execute("SELECT count(*) FROM editorial WHERE name='Villa Las Estrellas'").fetchone()[0]==1
         assert con.execute("SELECT count(*) FROM editorial WHERE name='Tacna' AND country='PE'").fetchone()[0]==1
         assert con.execute("SELECT count(*) FROM editorial WHERE country NOT IN ('CL','AQ') AND feature NOT IN ('PPLA','PPLC')").fetchone()[0]==0
@@ -260,6 +261,21 @@ def _check_atlas(app,engine,Image):
         print(f'MAPAS_PERF_EDITORIAL_2K segundos={elapsed:.3f} objetivo_5s={elapsed<=5}',flush=True)
     finally:
         target.unlink(missing_ok=True)
+    # Reproduce both screenshots using the installed atlas and the actual
+    # label renderer. The assertions inspect the DRAWN list, not merely the
+    # candidate query, so an omitted coastal capital is a regression.
+    from offline_reference_palette import editorial_ocean_mask
+    from PIL import ImageDraw
+    for span in (1600,2200,2800,3500,6000,8500):
+        lat,lon=-34.18973,-71.35548
+        canvas=Image.new('RGBA',(2160,2700))
+        mask=editorial_ocean_mask(app.data_dir,lat,lon,canvas.size,span)
+        shown=set(draw_labels(ImageDraw.Draw(canvas),app.data_dir,*canvas.size,
+                              lat,lon,span,sea_mask=mask))
+        expected={r[0] for r in visible_rows(app.data_dir,lat,lon,*canvas.size,span)
+                  if r[4]=='CL' and r[0] in MANUAL_CAPITALS}
+        assert expected<=shown,(span,sorted(expected-shown))
+        print(f'MAPAS_CAPITALES_VISIBLES span={span} {len(expected)}/{len(expected)}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -526,7 +542,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.1','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.2','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

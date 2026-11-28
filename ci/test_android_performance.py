@@ -100,14 +100,16 @@ def test_editorial_catalog_projection_and_zoom(tmp_path):
 
 
 def test_editorial_curated_regions_complete():
-    from android_editorial_labels import CHILE,MANUAL
+    from android_editorial_labels import CHILE,MANUAL,MANUAL_CAPITALS
     assert len(CHILE)==16
-    assert len(MANUAL)==45
-    assert {"Pisagua","Pica","Huasco","Tortel","Puerto Edén","Tirúa","Chaitén"}<=MANUAL
-    assert not {"Diego de Almagro","Coquimbo","Coyhaique","Viña del Mar","San Felipe"} & MANUAL
-    assert CHILE["Atacama"][1]==("Caldera","Copiapó","Vallenar","Huasco")
-    assert {"Los Vilos","Illapel","Ovalle"}<=set(CHILE["Coquimbo"][1])
-    assert "Los Andes" in CHILE["Valparaíso"][1]
+    assert len(MANUAL_CAPITALS)==16
+    assert len(MANUAL)==32
+    assert {"Calama","Taltal","Vallenar","Ovalle","Illapel","Curicó","Los Ángeles",
+            "Osorno","Ancud","Chaitén","Puerto Aysén","Cochrane","Tortel",
+            "Puerto Edén","Puerto Natales","Puerto Williams"}<=MANUAL
+    assert not {"Pisagua","Pica","Caldera","Huasco","Lebu","Tirúa","Los Vilos","Los Andes"} & MANUAL
+    assert "Coyhaique" in MANUAL_CAPITALS
+    assert MANUAL_CAPITALS<=MANUAL
 
 
 def test_editorial_raster_uses_true_mask_and_keeps_resolution():
@@ -260,3 +262,38 @@ def test_large_atlas_is_not_in_python_startup_archive():
     assert "MAPAS_UI_LISTA" in source
     assert "Clock.schedule_once(lambda dt:Thread(target=warm_atlas,daemon=True).start(),.15)" in source
     assert "from mobile_data import base_ready, ensure_cartography" not in source
+
+
+def test_required_coastal_capital_does_not_disappear_when_label_must_move_inland(tmp_path):
+    from android_editorial_labels import draw_labels,spans
+    from PIL import ImageDraw
+    w,h=2160,2700
+    lat,lon=-33,-71
+    ls,os=spans(lat,w,h,2800)
+    x,y=900,1000
+    clat=lat+(.5-y/h)*ls
+    clon=lon+(x/w-.5)*os
+    folder=tmp_path/"cities";folder.mkdir()
+    with sqlite3.connect(folder/"geonames_fast.sqlite3") as con:
+        con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+        con.execute("INSERT INTO editorial VALUES(?,?,?,?,?,?,?,?,?)",
+                    ("1","Valparaíso",clat,clon,100000,"CL","05","PPLA",5))
+    # The point is on a narrow coast; sufficient land is a short way east.
+    sea=Image.new("L",(w,h),255)
+    p=ImageDraw.Draw(sea)
+    p.rectangle((899,990,915,1040),fill=0)
+    p.rectangle((940,0,1300,h),fill=0)
+    im=Image.new("RGBA",(w,h))
+    class Probe:
+        def __init__(self): self.impl=ImageDraw.Draw(im);self.dots=[];self.lines=[]
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def ellipse(self,b,**kw):
+            self.dots.append(((b[0]+b[2])/2,(b[1]+b[3])/2))
+            return self.impl.ellipse(b,**kw)
+        def line(self,xy,**kw):
+            self.lines.append(xy)
+            return self.impl.line(xy,**kw)
+    probe=Probe()
+    assert draw_labels(probe,tmp_path,w,h,lat,lon,2800,sea_mask=sea)==["Valparaíso"]
+    assert probe.dots[0]==pytest.approx((x,y),abs=1e-6)
+    assert probe.lines and probe.lines[0][:2]==pytest.approx((x,y),abs=1e-6)

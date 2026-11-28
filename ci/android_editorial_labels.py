@@ -10,27 +10,28 @@ import unicodedata
 # Latitude bounds only disambiguate names; never create map coordinates.
 CHILE={
 "Arica y Parinacota":((-19,-17),("Arica",)),
-"Tarapacá":((-21.8,-18.9),("Pisagua","Iquique","Pica")),
-"Antofagasta":((-26,-21.5),("Tocopilla","Calama","Antofagasta","Taltal")),
-"Atacama":((-29.5,-25.5),("Caldera","Copiapó","Vallenar","Huasco")),
-"Coquimbo":((-32.5,-29),("La Serena","Ovalle","Illapel","Los Vilos")),
-"Valparaíso":((-34,-31.5),("La Ligua","Valparaíso","Los Andes","San Antonio")),
+"Tarapacá":((-21.8,-18.9),("Iquique",)),
+"Antofagasta":((-26,-21.5),("Antofagasta","Calama","Taltal")),
+"Atacama":((-29.5,-25.5),("Copiapó","Vallenar")),
+"Coquimbo":((-32.5,-29),("La Serena","Ovalle","Illapel")),
+"Valparaíso":((-34,-31.5),("Valparaíso",)),
 "Metropolitana":((-34,-32.8),("Santiago",)),
-"O’Higgins":((-35,-33.5),("Rancagua","Pichilemu")),
-"Maule":((-36.6,-34.5),("Curicó","Talca","Constitución","Cauquenes")),
+"O’Higgins":((-35,-33.5),("Rancagua",)),
+"Maule":((-36.6,-34.5),("Talca","Curicó")),
 "Ñuble":((-37,-35.9),("Chillán",)),
-"Biobío":((-38.7,-36.2),("Concepción","Los Ángeles","Lebu","Tirúa")),
+"Biobío":((-38.7,-36.2),("Concepción","Los Ángeles")),
 "Araucanía":((-39.5,-37.5),("Temuco",)),
 "Los Ríos":((-40.5,-39),("Valdivia",)),
 "Los Lagos":((-44,-40),("Osorno","Puerto Montt","Ancud","Chaitén")),
-"Aysén":((-49,-44),("Puerto Aysén","Cochrane","Tortel")),
+"Aysén":((-49,-44),("Coyhaique","Puerto Aysén","Cochrane","Tortel")),
 "Magallanes":((-56,-48.5),("Puerto Edén","Puerto Natales","Punta Arenas","Puerto Williams")),
 }
 MANUAL=frozenset(n for _,names in CHILE.values() for n in names)
 MANUAL_CAPITALS=frozenset(("Arica","Iquique","Antofagasta","Copiapó","La Serena",
  "Valparaíso","Santiago","Rancagua","Talca","Chillán","Concepción","Temuco",
- "Valdivia","Puerto Montt","Punta Arenas","Tacna"))
-ALIASES={"Puerto Aysén":("Puerto Aisén","Puerto Aisen","Aysén","Aisén"),
+ "Valdivia","Puerto Montt","Coyhaique","Punta Arenas"))
+assert len(MANUAL_CAPITALS)==16 and MANUAL_CAPITALS<=MANUAL
+ALIASES={"Coyhaique":("Coihaique",),"Puerto Aysén":("Puerto Aisén","Puerto Aisen","Aysén","Aisén"),
  "Puerto Natales":("Natales",),"Tortel":("Caleta Tortel","Pueblo de Caleta Tortel"),
  "Puerto Edén":("Villa Puerto Edén",),"Santiago":("Santiago de Chile",),
  "Pisagua":("Puerto Pisagua",),"Chaitén":("Chaiten",)}
@@ -41,7 +42,7 @@ SPECIAL_IDS={"Pisagua":"3875795","Tortel":"3869485","Puerto Edén":"3892075",
 # Country AQ is geographical, not a claim of sovereignty.
 VILLA=("9072762","Villa Las Estrellas",-62.20001,-58.96109,150,"AQ","","PPL")
 CAPITAL={"PPLC","PPLA"}
-SCHEMA="editorial_v2_manual"
+SCHEMA="editorial_v3_regional_priority"
 def norm(value):
     return "".join(c for c in unicodedata.normalize("NFKD",value.casefold())
                    if not unicodedata.combining(c)).strip()
@@ -133,11 +134,11 @@ def build_editorial(con,folder):
     all_cl={r[0]:r for r in rows if r[5]=="CL"}
     all_cl.update({r[0]:r for r in chile})
     for label,row in choose_manual(list(all_cl.values())).items():
-        add(row,4 if label in MANUAL_CAPITALS else 3,label)
+        add(row,5 if label in MANUAL_CAPITALS else 4,label)
     # Villa Las Estrellas is a requested Antarctic locality, not an admin seat.
     # Use a matching GeoNames record if present, otherwise the verified source.
     villa=next((r for r in rows if r[0]==VILLA[0]),VILLA)
-    add(villa,3,"Villa Las Estrellas")
+    add(villa,4,"Villa Las Estrellas")
     assert any(x[1]=="Tacna" and x[5]=="PE" for x in chosen.values())
     assert {x[1] for x in chosen.values() if x[5]=="CL"}==MANUAL
     assert {x[1] for x in chosen.values() if x[5]=="AQ"}=={"Villa Las Estrellas"}
@@ -223,13 +224,19 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None):
         sea_mask=editorial_ocean_mask(root,lat,lon,(w,h),span_km)
     if sea_mask is not None:
         assert sea_mask.mode=="L" and sea_mask.size==(w,h)
-    def on_land(b):
+    def land_fraction(b):
         if sea_mask is None:
-            return True  # legacy desktop and explicit synthetic fixtures only
+            return 1.0
         x0,y0,x1,y1=b
         bounds=(math.floor(x0),math.floor(y0),math.ceil(x1),math.ceil(y1))
-        # Strict: the entire text footprint, including outline, must lie on land.
-        return sea_mask.crop(bounds).getextrema()[1]<=127
+        crop=sea_mask.crop(bounds)
+        lo,hi=crop.getextrema()
+        if hi<=127: return 1.0
+        if lo>127: return 0.0
+        hist=crop.histogram()
+        return sum(hist[:128])/(crop.width*crop.height)
+    def on_land(b):
+        return land_fraction(b)==1.0
     cell=max(24,round(w/30))
     grid={}
     def cells(b):
@@ -254,43 +261,72 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None):
     rendered=[]
     for row,x,y in points:
         name,_,_,pop,country,admin,feature,rank=row
-        size=max(13,round(w*(.012 if rank>=4 else .0105 if rank==3 else .010)))
+        # Chile's selected capitals and extras have priority over every
+        # ordinary international label. The city point remains invariant.
+        required=(country=="CL" and name in MANUAL) or name in {"Tacna","Villa Las Estrellas"}
+        size=max(13,round(w*(.012 if rank>=5 else .0105 if rank>=4 else .010)))
         stroke=max(1,round(w/1150))
         selected=None
-        for fsize in (size,max(12,round(size*.86)),max(11,round(size*.74))):
+        best=None
+        sizes=tuple(dict.fromkeys((size,max(12,round(size*.86)),max(11,round(size*.74)))))
+        if required:
+            sizes=tuple(dict.fromkeys((*sizes,max(10,round(w*.0065)))))
+        for fsize in sizes:
             font=_font(fsize)
             tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
             tw,th=tb[2]-tb[0],tb[3]-tb[1]
-            # Every text baseline is north (above) the original point.
-            # The point stays horizontally under the label; coastal names
-            # can extend inland, but no long-distance displacement is allowed.
             gaps=[max(6,round(w*.003)),round(w*.006),round(w*.011)]
-            if abs(x-w/2)<radius+w*.014 and abs(y-h/2)<radius+w*.014:
-                gaps.extend(round(w*f) for f in (.019,.027,.036))
-            for gap in gaps:
-                for fraction in (.5,.25,.75,.05,.95):
-                    tx=x-tw*fraction
-                    ty=y-gap-th
-                    b=(tx-2,ty-2,tx+tw+2,ty+th+2)
-                    if b[0]<2 or b[1]<2 or b[2]>w-2 or b[3]>h-2:
-                        continue
-                    if overlaps(b) or not on_land(b):
-                        continue
-                    selected=(tx,ty,b,font,tb)
-                    break
+            if required or (abs(x-w/2)<radius+w*.014 and abs(y-h/2)<radius+w*.014):
+                gaps.extend(round(w*f) for f in (.019,.027,.036,.05))
+            # First try directly above and slightly to either side of the
+            # real anchor; never clamp an arbitrary distant city to an edge.
+            # Only requested cities can use wider inland offsets or, if
+            # above is impossible at a coast/frame edge, a below-anchor label.
+            offsets=[0,.25,-.25,.45,-.45]
+            if required:
+                offsets.extend((.65,-.65,.9,-.9,1.2,-1.2))
+            for above in ((True,False) if required else (True,)):
+                for gap in gaps:
+                    for offset in offsets:
+                        tx=x-tw/2+tw*offset
+                        ty=y-gap-th if above else y+gap
+                        if required:
+                            tx=max(4,min(w-tw-4,tx))
+                        b=(tx-2,ty-2,tx+tw+2,ty+th+2)
+                        if b[0]<2 or b[1]<2 or b[2]>w-2 or b[3]>h-2 or overlaps(b):
+                            continue
+                        fraction=land_fraction(b)
+                        candidate=(tx,ty,b,font,tb)
+                        if fraction==1.0:
+                            selected=candidate
+                            break
+                        # On very small islands/peninsulas a complete text
+                        # rectangle cannot fit on land. Keep the label attached
+                        # to its true point; prefer maximal land coverage, never
+                        # a detached label entirely on water.
+                        if required and fraction>0:
+                            dx=max(b[0]-x,0,x-b[2])
+                            dy=max(b[1]-y,0,y-b[3])
+                            score=(fraction,above,-math.hypot(dx,dy),fsize)
+                            if best is None or score>best[0]:
+                                best=(score,candidate)
+                    if selected: break
                 if selected: break
             if selected: break
+        if selected is None and best is not None:
+            selected=best[1]
         if selected is None:
             continue
         tx,ty,b,font,tb=selected
         reserve(b)
         r=max(2,round(w*(.0021 if rank>=4 else .0016)))
-        # Vertical short guide: no misleading horizontal connectors.
-        # The true red center stays visible when a city coincides with it.
+        # A short leader always ends at the exact city point. The red
+        # epicenter retains priority over markers within its solid center.
         in_epicenter=math.hypot(x-w/2,y-h/2)<=radius
         if not in_epicenter:
-            if y-b[3]>w*.006:
-                draw.line((x,y,x,b[3]),fill=(242,235,212,185),width=1)
+            ex,ey=max(b[0],min(x,b[2])),max(b[1],min(y,b[3]))
+            if math.hypot(ex-x,ey-y)>w*.006:
+                draw.line((x,y,ex,ey),fill=(242,235,212,185),width=1)
             draw.ellipse((x-r,y-r,x+r,y+r),fill=(255,236,187,255) if rank>=4 else (255,255,255,255),
                          outline=(18,25,28,255),width=max(1,stroke))
         draw.text((tx-tb[0],ty-tb[1]),name,font=font,
