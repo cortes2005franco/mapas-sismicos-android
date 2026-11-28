@@ -95,8 +95,19 @@ def test_editorial_catalog_projection_and_zoom(tmp_path):
     painter=ImageDraw.Draw(img)
     painter.ellipse((1040,1310,1120,1390),fill=(255,0,0,255))
     shown=draw_labels(painter,tmp_path,2160,2700,-27.36,-70.33,2800)
-    assert shown==["Caldera"]  # epicenter itself must remain unobscured
+    # At 2800 km Caldera\'s text intersects the solid epicenter; hiding it
+    # is required instead of moving its label. Copiapó is the exact center.
+    assert shown==[]
     assert img.getpixel((1080,1350))==(255,0,0,255)
+    # The same real coordinates at a closer scale separate Caldera from
+    # the epicenter. Its name and point must be rendered there.
+    closer=Image.new("RGBA",(2160,2700))
+    painter=ImageDraw.Draw(closer)
+    assert draw_labels(painter,tmp_path,2160,2700,-27.36,-70.33,900)==["Caldera"]
+    ls,os=spans(-27.36,2160,2700,900)
+    x=(.5+((-70.82+70.33+180)%360-180)/os)*2160
+    y=(.5-(-27.07+27.36)/ls)*2700
+    assert closer.getpixel((round(x),round(y)))[3]>0
 
 
 def test_editorial_curated_regions_complete():
