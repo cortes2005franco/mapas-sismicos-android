@@ -95,15 +95,14 @@ def test_editorial_catalog_projection_and_zoom(tmp_path):
     painter=ImageDraw.Draw(img)
     painter.ellipse((1040,1310,1120,1390),fill=(255,0,0,255))
     shown=draw_labels(painter,tmp_path,2160,2700,-27.36,-70.33,2800)
-    # At 2800 km Caldera\'s text intersects the solid epicenter; hiding it
-    # is required instead of moving its label. Copiapó is the exact center.
-    assert shown==[]
+    # Copiapó is protected even at the epicenter; the red point remains.
+    assert shown==["Copiapó"]
     assert img.getpixel((1080,1350))==(255,0,0,255)
     # The same real coordinates at a closer scale separate Caldera from
     # the epicenter. Its name and point must be rendered there.
     closer=Image.new("RGBA",(2160,2700))
     painter=ImageDraw.Draw(closer)
-    assert draw_labels(painter,tmp_path,2160,2700,-27.36,-70.33,900)==["Caldera"]
+    assert set(draw_labels(painter,tmp_path,2160,2700,-27.36,-70.33,900))=={"Copiapó","Caldera"}
     ls,os=spans(-27.36,2160,2700,900)
     x=(.5+((-70.82+70.33+180)%360-180)/os)*2160
     y=(.5-(-27.07+27.36)/ls)*2700
@@ -539,3 +538,38 @@ def test_caribbean_overview_removes_secondary_island_capitals():
         assert not show_country_area(name,code,(anchor,),6000)
         assert show_country_area(name,code,(anchor,),900)
 
+
+
+
+def test_mandatory_chilean_cities_are_exempt_from_budget():
+    from android_editorial_labels import display_rows,MANUAL
+    rows=[(name,-31.7,-71.3,1000,"CL","04","PPL",4) for name in MANUAL]
+    rows += [("Capital "+str(i),-30,-68,10000000,"AR",str(i),"PPLA",2) for i in range(80)]
+    for span in (450,1600,2800,6000,8500):
+        assert MANUAL<={r[0] for r in display_rows(rows,-31.7,-71.3,span)}
+
+
+def test_coquimbo_protected_cities_and_focus_block(tmp_path,monkeypatch):
+    from android_editorial_labels import draw_labels
+    import android_territory
+    from PIL import Image,ImageDraw
+    folder=tmp_path/"cities"
+    folder.mkdir()
+    rows=[
+        ("Illapel",-31.63349,-71.16967,20000,"CL","04","PPL",4),
+        ("Valparaíso",-33.036,-71.62963,280000,"CL","05","PPLA",5),
+        ("Santiago",-33.45694,-70.64827,4800000,"CL","12","PPLC",5),
+        ("La Serena",-29.90453,-71.24894,200000,"CL","04","PPLA",5),
+        ("Ovalle",-30.60106,-71.19901,75000,"CL","04","PPL",4),
+        ("Rancagua",-34.17083,-70.74444,200000,"CL","08","PPLA",5)]
+    with sqlite3.connect(folder/"geonames_fast.sqlite3") as con:
+        con.execute("CREATE TABLE editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+        con.executemany("INSERT INTO editorial VALUES(?,?,?,?,?,?,?,?,?)",
+                        [(str(i),*row) for i,row in enumerate(rows)])
+    monkeypatch.setattr(android_territory,"territory",lambda *args:("Chile","Coquimbo","CHL"))
+    for span in (1600,2800,6000,8500):
+        for scale in (1,2):
+            canvas=Image.new("RGBA",(2160,2700))
+            shown=draw_labels(ImageDraw.Draw(canvas),tmp_path,*canvas.size,
+                              -31.76167,-71.29307,span,epicenter_scale=scale)
+            assert {r[0] for r in rows}<=set(shown),(span,scale,shown)

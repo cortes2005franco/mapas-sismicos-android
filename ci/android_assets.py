@@ -324,6 +324,19 @@ def _check_atlas(app,engine,Image):
         assert shown<={r[0] for r in candidates}
         assert len(shown)<=len(candidates) and len(shown)>0
         print(f'MAPAS_CAPITALES_VISIBLES span={span} {len(expected & shown)}/{len(expected)}',flush=True)
+    # Exact Coquimbo report: mandatory cities must survive the real
+    # atlas, the map scale, and both marker size extremes.
+    for span in (1600,2200,2800,3500,6000,8500):
+        lat,lon=-31.76167,-71.29307
+        canvas=Image.new('RGBA',(2160,2700))
+        mask=editorial_ocean_mask(app.data_dir,lat,lon,canvas.size,span)
+        visible={r[0] for r in visible_rows(app.data_dir,lat,lon,*canvas.size,span)}
+        must={'Illapel','Valparaíso','Santiago'} & visible
+        for scale in (1,2):
+            names=set(draw_labels(ImageDraw.Draw(canvas),app.data_dir,*canvas.size,
+                                  lat,lon,span,sea_mask=mask,epicenter_scale=scale))
+            assert must<=names,(span,scale,sorted(must-names))
+        print(f'MAPAS_COQUIMBO_CIUDADES span={span} {sorted(must)}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -634,7 +647,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.7','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.8','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

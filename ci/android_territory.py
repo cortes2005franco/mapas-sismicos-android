@@ -164,36 +164,61 @@ def territory(root,lat,lon):
         return "","",""
     return _territory(str(path),path.stat().st_mtime_ns,float(lat),float(lon))
 
-def focus_label(draw,root,w,h,lat,lon,scale,font_factory):
-    """Always draw country and region near marker, in a reserved text box."""
+def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=()):
+    """Label the real jurisdiction close to the epicenter, not over cities."""
     country,region,_=territory(root,lat,lon)
     if not country:
         return "", "", None
     lines=[country.upper()]
     if region and region.casefold()!=country.casefold():
         lines.append(region)
-    # Keep clear of the complete outer ring (including 200% icon).
-    cy=h/2+max(30,int(w*.055))*scale+w*.012
+    radius=max(30,int(w*.055))*scale
     stroke=max(1,round(w/800))
-    blocks=[]
-    for i,line in enumerate(lines):
-        sz=max(12,round(w*(.018 if i==0 else .014)))
-        while True:
-            font=font_factory(sz)
-            box=draw.textbbox((0,0),line,font=font,stroke_width=stroke)
-            tw,th=box[2]-box[0],box[3]-box[1]
-            if tw<=w*.85 or sz<=10:
-                break
-            sz-=1
-        x=(w-tw)/2
-        draw.text((x-box[0],cy-box[1]),line,font=font,
+    gap=w*.012
+    def intersects(a,b):
+        return a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]
+    best=None
+    for factor in (1,.85,.72):
+        measured=[]
+        for i,line in enumerate(lines):
+            sz=max(12,round(w*(.018 if i==0 else .014)*factor))
+            while True:
+                font=font_factory(sz)
+                box=draw.textbbox((0,0),line,font=font,stroke_width=stroke)
+                tw,th=box[2]-box[0],box[3]-box[1]
+                if tw<=w*.85 or sz<=10:
+                    break
+                sz-=1
+            measured.append((line,font,box,tw,th))
+        bw=max(q[3] for q in measured)
+        bh=sum(q[4] for q in measured)+w*.004*(len(measured)-1)
+        cx,cy=w/2,h/2
+        # Prefer original below-marker position. Try beside and above, then
+        # nearby extra offsets. No geographic point is displaced.
+        for extra in (0,w*.022,w*.05,w*.09,w*.14):
+            d=radius+gap+extra
+            options=((cx-bw/2,cy+d),(cx+d,cy-bh/2),
+                     (cx-bw-d,cy-bh/2),(cx-bw/2,cy-d-bh),
+                     (cx+d,cy+d),(cx-bw-d,cy+d),
+                     (cx+d,cy-d-bh),(cx-bw-d,cy-d-bh))
+            for x,y in options:
+                bounds=(x-3,y-3,x+bw+3,y+bh+3)
+                if bounds[0]<3 or bounds[1]<3 or bounds[2]>w-3 or bounds[3]>h-3:
+                    continue
+                hits=sum(intersects(bounds,b) for b in avoid)
+                if best is None or hits<best[0]:
+                    best=(hits,measured,x,y,bw,bounds)
+                if hits==0: break
+            if best and best[0]==0: break
+        if best and best[0]==0: break
+    if best is None:
+        return country,region,None
+    _,measured,x,y,bw,bounds=best
+    for line,font,box,tw,th in measured:
+        draw.text((x+(bw-tw)/2-box[0],y-box[1]),line,font=font,
                   fill=(255,255,255,255),stroke_width=stroke,stroke_fill=(10,18,25,255))
-        blocks.append((x-3,cy-3,x+tw+3,cy+th+3))
-        cy+=th+w*.004
-    bounds=(min(x[0] for x in blocks),min(x[1] for x in blocks),
-            max(x[2] for x in blocks),max(x[3] for x in blocks))
+        y+=th+w*.004
     return country,region,bounds
-
 
 
 @lru_cache(maxsize=4)
