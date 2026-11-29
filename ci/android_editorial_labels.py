@@ -478,6 +478,12 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     primary=[r for r in rows if essential_label(r,lat,lon)]
     secondary=[r for r in rows if not essential_label(r,lat,lon)]
     render_points(collect(primary),True)
+    # All text layers share the exact same reservations. Marine names
+    # choose a free position in their own polygon before country names.
+    if (Path(root)/"marine").exists():
+        from marine_labels import render_marine_labels
+        render_marine_labels(draw,root,lat,lon,(w,h),span_km,
+                             reserved=occupied,epicenter_scale=epicenter_scale)
     guard=country_label_guard(root,w,h,lat,lon,span_km)
     focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font,
                                                      avoid=occupied,span_km=span_km,guard=guard)

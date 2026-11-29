@@ -368,7 +368,10 @@ def test_epicenter_territory_exact_polygon_and_label(tmp_path):
         canvas=Image.new("RGBA",(2160,2700))
         country,region,bounds=focus_label(ImageDraw.Draw(canvas),tmp_path,*canvas.size,53.719,158.079,scale,_font)
         assert (country,region)==("Rusia","Krai de Kamchatka")
-        assert bounds[1]>1350+int(2160*.055)*scale
+        from android_territory import country_label_guard
+        guard=country_label_guard(tmp_path,*canvas.size,53.719,158.079,6000)
+        assert bounds and guard("RUS",bounds)
+        assert guard.proximity("RUS",bounds,2160*.022)[0]<=2160*.022
         assert canvas.getbbox() is not None
 
 
@@ -637,3 +640,66 @@ def test_country_label_guard_dateline_and_partial_overlap(tmp_path):
     guard=country_label_guard(tmp_path,2160,2700,0,179.9,900)
     assert not guard("AAA",(1090,1300,1250,1400))
     assert guard("AAA",(950,1300,1050,1400))
+
+
+
+def test_marine_reservations_cover_actual_text_and_avoid_other_labels(tmp_path):
+    from marine_labels import render_marine_labels
+    from PIL import Image,ImageDraw
+    from shapely.geometry import box
+    w,h=2160,2700
+    names=("Océano Pacífico","Mar Caribe","Golfo de California","Paso Drake")
+    # Each actual text footprint must be reserved, including alternate
+    # positions and the special small-font marine paths.
+    for name in names:
+        canvas=Image.new("RGBA",(w,h))
+        class Probe:
+            def __init__(self):
+                self.impl=ImageDraw.Draw(canvas)
+                self.boxes=[]
+            def __getattr__(self,key): return getattr(self.impl,key)
+            def text(self,xy,name,**kw):
+                self.boxes.append(self.impl.textbbox(xy,name,font=kw["font"],stroke_width=kw["stroke_width"]))
+                return self.impl.text(xy,name,**kw)
+        probe=Probe()
+        existing=(300,200,1700,950)
+        reserved=[existing]
+        drawn=render_marine_labels(probe,tmp_path,0,0,(w,h),3500,
+                                   areas=[(name,1,box(-20,-20,20,20))],
+                                   reserved=reserved,epicenter_scale=2)
+        assert drawn and len(probe.boxes)==1 and len(reserved)==2,(name,drawn)
+        b=probe.boxes[0];r=reserved[-1]
+        assert r[0]<=b[0]<=b[2]<=r[2] and r[1]<=b[1]<=b[3]<=r[3]
+        assert not (b[0]<existing[2] and b[2]>existing[0] and b[1]<existing[3] and b[3]>existing[1])
+        dx=max(r[0]-w/2,0,w/2-r[2]);dy=max(r[1]-h/2,0,h/2-r[3])
+        assert (dx*dx+dy*dy)**.5>2*int(w*.055)
+
+
+def test_focus_panama_near_own_land_and_not_over_marine_name(tmp_path):
+    from shapely.geometry import box
+    from shapely import wkb
+    from android_territory import _init,_path,country_label_guard,focus_label
+    from android_editorial_labels import _font
+    from PIL import Image,ImageDraw
+    db=_path(tmp_path);db.parent.mkdir()
+    # Synthetic narrow isthmus, neighboring country and open sea.
+    with sqlite3.connect(db) as con:
+        _init(con)
+        for code,name,poly in (("PAN","Panamá",box(-83,7,-79,9.5)),
+                              ("COL","Colombia",box(-78.8,-4,-72,10))):
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                        (0,code,name,*poly.bounds,poly.area,wkb.dumps(poly)))
+    w,h=2160,2700
+    lat,lon=7.5906,-80.3943
+    for span in (2800,3500,6000,8500):
+        guard=country_label_guard(tmp_path,w,h,lat,lon,span)
+        # Occupied ocean name directly south of the marker.
+        marine=(850,1500,1300,1640)
+        for scale in (1,2):
+            canvas=Image.new("RGBA",(w,h))
+            country,_,b=focus_label(ImageDraw.Draw(canvas),tmp_path,w,h,lat,lon,scale,_font,
+                                     avoid=[marine],span_km=span,guard=guard)
+            assert country=="Panamá" and b and guard("PAN",b),(span,scale,b)
+            assert not (b[0]<marine[2] and b[2]>marine[0] and b[1]<marine[3] and b[3]>marine[1])
+            own,foreign=guard.proximity("PAN",b,w*.022)
+            assert own<=w*.022 and (own==0 or own<=foreign+1),(span,scale,b,own,foreign)

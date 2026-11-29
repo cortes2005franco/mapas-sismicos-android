@@ -113,6 +113,12 @@ def _editorial_engine(source):
         "  im=Image.alpha_composite(im.convert('RGBA'),border)\n"
     )
     source=replace_once(source,original_border,new_border,"rama continental con retorno de dos valores")
+    # The editorial layer now owns marine placement and its collision
+    # reservations. Keep the old path only for the legacy renderer.
+    source=replace_once(source,
+        ' if (DATA/"marine").exists():\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
+        ' if (DATA/"marine").exists() and not _editorial_labels_enabled:\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
+        "etiquetas marítimas con reservas compartidas")
     original_labels=(
         " if span_km>=SPAN_MIN:\n"
         "  draw_labels(draw,DATA,lat,lon,(w,h),span_km,country_info)\n"

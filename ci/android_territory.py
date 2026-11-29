@@ -180,7 +180,10 @@ def country_label_guard(root,w,h,lat,lon,span_km):
     path=_path(root)
     if not path.is_file():
         # Isolated renderer fixtures and the legacy no-atlas path.
-        return lambda code,bounds: True
+        def no_atlas(code,bounds):
+            return True
+        no_atlas.proximity=lambda code,bounds,limit:(0,float("inf"))
+        return no_atlas
     west,east=lon-os/2,lon+os/2
     south,north=max(-90,lat-ls/2),min(90,lat+ls/2)
     metadata=[]
@@ -192,6 +195,13 @@ def country_label_guard(root,w,h,lat,lon,span_km):
             metadata.extend((rid,code,x0+shift,y0,x1+shift,y1,shift)
                             for rid,code,x0,y0,x1,y1 in rows)
     cache={}
+    projected={}
+    def geometry(rid):
+        if rid not in cache:
+            with closing(sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)) as con:
+                raw=con.execute("SELECT wkb FROM areas WHERE rowid=?",(rid,)).fetchone()[0]
+            cache[rid]=wkb.loads(raw)
+        return cache[rid]
     def safe(code,bounds):
         x0,y0,x1,y1=bounds
         left=west+x0/w*os
@@ -204,81 +214,113 @@ def country_label_guard(root,w,h,lat,lon,span_km):
         for rid,other,a,b,c,d,shift in metadata:
             if other==code or c<=left or a>=right or d<=bottom or b>=top:
                 continue
-            if rid not in cache:
-                with closing(sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)) as con:
-                    raw=con.execute("SELECT wkb FROM areas WHERE rowid=?",(rid,)).fetchone()[0]
-                cache[rid]=wkb.loads(raw)
             if shift not in rects:
                 rects[shift]=box(left-shift,bottom,right-shift,top)
             # Use exact polygon intersection, not a sample of the center.
             # Reject boundary contact too, to leave a clean border margin.
-            if cache[rid].intersects(rects[shift]):
+            if geometry(rid).intersects(rects[shift]):
                 return False
         return True
+    def proximity(code,bounds,limit):
+        """Distance in actual map pixels to the own and nearest foreign
+        land. A water label must be close to its own coast, not just in an
+        arbitrary empty ocean rectangle."""
+        from shapely.affinity import affine_transform
+        x0,y0,x1,y1=bounds
+        px=w/os
+        py=h/ls
+        own=foreign=float("inf")
+        rect=box(*bounds)
+        for rid,other,a,b,c,d,shift in metadata:
+            # Cheap projected bounding box rejection before reading WKB.
+            left=(a-west)*px
+            right=(c-west)*px
+            top=(lat+ls/2-d)*py
+            bottom=(lat+ls/2-b)*py
+            lower=((max(left-x1,x0-right,0))**2+(max(top-y1,y0-bottom,0))**2)**.5
+            if lower>min(limit,own if other==code else foreign):
+                continue
+            key=(rid,shift)
+            if key not in projected:
+                projected[key]=affine_transform(geometry(rid),
+                    [px,0,0,-py,(shift-west)*px,(lat+ls/2)*py])
+            distance=projected[key].distance(rect)
+            if other==code:
+                own=min(own,distance)
+            else:
+                foreign=min(foreign,distance)
+        return own,foreign
+    safe.proximity=proximity
     return safe
 
 
 def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None):
-    """Country-only focus label; never cross onto foreign land."""
+    """Country-only focus label, close to its own land and the epicenter.
+
+    Use exact country polygons, shared text reservations, and a short
+    search around the icon. No arbitrary far-away ocean fallback.
+    """
+    import math
     country,region,code=territory(root,lat,lon)
     if not country:
         return "", "", None
-    # Keep the region available internally for other administrative labels,
-    # but no longer print a region line beneath the country.
-    lines=[country.upper()]
     if guard is None:
         guard=country_label_guard(root,w,h,lat,lon,span_km)
     radius=max(30,int(w*.055))*scale
+    core=max(6,w*.019*scale)
     stroke=max(1,round(w/800))
-    gap=w*.012
+    gap=max(4,w*.007)
+    max_water_gap=max(10,w*.022)
+    cx,cy=w/2,h/2
+    line=country.upper()
     def intersects(a,b):
         return a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]
-    best=None
-    for factor in (1,.85,.72):
-        measured=[]
-        for i,line in enumerate(lines):
-            sz=max(12,round(w*(.018 if i==0 else .014)*factor))
-            while True:
-                font=font_factory(sz)
-                box=draw.textbbox((0,0),line,font=font,stroke_width=stroke)
-                tw,th=box[2]-box[0],box[3]-box[1]
-                if tw<=w*.85 or sz<=10:
-                    break
-                sz-=1
-            measured.append((line,font,box,tw,th))
-        bw=max(q[3] for q in measured)
-        bh=sum(q[4] for q in measured)+w*.004*(len(measured)-1)
-        cx,cy=w/2,h/2
-        # Prefer original below-marker position. Try beside and above, then
-        # nearby extra offsets. No geographic point is displaced.
-        for extra in (0,w*.022,w*.05,w*.09,w*.14):
-            d=radius+gap+extra
-            options=((cx-bw/2,cy+d),(cx+d,cy-bh/2),
-                     (cx-bw-d,cy-bh/2),(cx-bw/2,cy-d-bh),
-                     (cx+d,cy+d),(cx-bw-d,cy+d),
-                     (cx+d,cy-d-bh),(cx-bw-d,cy-d-bh))
-            for x,y in options:
-                bounds=(x-3,y-3,x+bw+3,y+bh+3)
+    for factor in (1,.85,.72,.60):
+        sz=max(12,round(w*.018*factor))
+        while True:
+            font=font_factory(sz)
+            tb=draw.textbbox((0,0),line,font=font,stroke_width=stroke)
+            tw,th=tb[2]-tb[0],tb[3]-tb[1]
+            if tw<=w*.85 or sz<=10:
+                break
+            sz-=1
+        best=None
+        # Allow text over the translucent OUTER rings if that is the only
+        # geographically sensible placement. Never cover the solid center.
+        # Bound the search to the immediate vicinity of the marker.
+        for distance in (radius+gap,radius+gap+w*.012,
+                         max(core+gap,radius*.75),max(core+gap,radius*.5),core+gap):
+            for k in range(16):
+                angle=math.pi/2+k*math.pi/8
+                dx,dy=math.cos(angle),math.sin(angle)
+                # Ray from epicenter to the closest edge of the text box.
+                tx=cx+dx*distance+(tw/2 if dx>.15 else -tw/2 if dx<-.15 else 0)-tw/2
+                ty=cy+dy*distance+(th/2 if dy>.15 else -th/2 if dy<-.15 else 0)-th/2
+                bounds=(tx-3,ty-3,tx+tw+3,ty+th+3)
                 if bounds[0]<3 or bounds[1]<3 or bounds[2]>w-3 or bounds[3]>h-3:
                     continue
-                if not guard(code,bounds):
+                if any(intersects(bounds,b) for b in avoid):
                     continue
-                hits=sum(intersects(bounds,b) for b in avoid)
-                if hits:
+                edge=math.hypot(max(bounds[0]-cx,0,cx-bounds[2]),
+                                max(bounds[1]-cy,0,cy-bounds[3]))
+                if edge<=core or not guard(code,bounds):
                     continue
-                if best is None or hits<best[0]:
-                    best=(hits,measured,x,y,bw,bounds)
-                if hits==0: break
-            if best and best[0]==0: break
-        if best and best[0]==0: break
-    if best is None:
-        return country,region,None
-    _,measured,x,y,bw,bounds=best
-    for line,font,box,tw,th in measured:
-        draw.text((x+(bw-tw)/2-box[0],y-box[1]),line,font=font,
-                  fill=(255,255,255,255),stroke_width=stroke,stroke_fill=(10,18,25,255))
-        y+=th+w*.004
-    return country,region,bounds
+                own,foreign=guard.proximity(code,bounds,max_water_gap)
+                if own>max_water_gap or (own>0 and foreign+1<own):
+                    continue
+                # Prefer own land, then outside the rings, then short offsets.
+                # A coastal placement is allowed only very near its own coast.
+                score=(own>0,edge<radius,own+edge*.2,k)
+                if best is None or score<best[0]:
+                    best=(score,tx,ty,bounds)
+        if best:
+            _,tx,ty,bounds=best
+            draw.text((tx-tb[0],ty-tb[1]),line,font=font,
+                      fill=(255,255,255,255),stroke_width=stroke,stroke_fill=(10,18,25,255))
+            return country,region,bounds
+    # The general country placement can still label a true visible interior
+    # point. Never invent a distant position just to force the focus text.
+    return country,region,None
 
 
 @lru_cache(maxsize=4)

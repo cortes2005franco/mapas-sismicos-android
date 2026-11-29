@@ -350,6 +350,38 @@ def _check_atlas(app,engine,Image):
                     *canvas.size,lat,lon,scale,_font,span_km=span,guard=guard)
                 assert country and bounds and guard(code,bounds),(lat,lon,span,scale,bounds)
         print(f'MAPAS_PAIS_SIN_CRUZAR_FRONTERA {code}',flush=True)
+    # Real Panama screenshot: the complete render must share text
+    # reservations between countries, cities, seas, oceans and gulfs.
+    class LabelProbe:
+        def __init__(self,canvas):
+            self.impl=ImageDraw.Draw(canvas)
+            self.boxes=[]
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,name,**kw):
+            b=self.impl.textbbox(xy,name,font=kw['font'],stroke_width=kw.get('stroke_width',0))
+            for old,other in self.boxes:
+                assert not (b[0]<old[2] and b[2]>old[0] and b[1]<old[3] and b[3]>old[1]),(name,other,b,old)
+            self.boxes.append((b,name))
+            return self.impl.text(xy,name,**kw)
+    for lat,lon,spans_to_check in ((7.59060,-80.39430,(2800,3500,6000)),
+                                    (-58,-65,(2800,6000)),
+                                    (29.5,-113.0,(2800,6000))):
+        for span in spans_to_check:
+            canvas=Image.new('RGBA',(2160,2700))
+            probe=LabelProbe(canvas)
+            draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span)
+            names={name for _,name in probe.boxes}
+            if lat==7.59060:
+                assert 'PANAMÁ' in names and 'Los Santos' not in names,(span,names)
+                guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
+                bounds=next(b for b,name in probe.boxes if name=='PANAMÁ')
+                assert guard('PAN',bounds)
+                own,foreign=guard.proximity('PAN',bounds,canvas.width*.022+4)
+                assert own<=canvas.width*.022+4,(span,bounds,own)
+                assert own==0 or own<=foreign+1,(span,own,foreign)
+            if lat==-58:
+                assert 'Paso Drake' in names,(span,names)
+            print(f'MAPAS_ETIQUETAS_SIN_COLISION lat={lat} lon={lon} span={span}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -552,6 +584,33 @@ def _check_report_coordinates():
             if name.casefold() in names: continue
         if not options:continue
         options.sort(key=lambda v:v[0])""","Paso Drake con ajuste de tipografía")
+    # Shared layout: the marine renderer reserves its actual, padded text
+    # rectangles, including the small-type fallback for Drake and gulfs.
+    body=replace(body,
+        "def render_marine_labels(draw, data_dir, lat, lon, size, span_km, *, areas=None):",
+        "def render_marine_labels(draw, data_dir, lat, lon, size, span_km, *, areas=None, reserved=None, epicenter_scale=1.0):",
+        "reservas de etiquetas marinas")
+    body=replace(body,"    drawn=[];occupied=[];names=set()",
+        """    drawn=[];occupied=reserved if reserved is not None else [];names=set()
+    def free(rect):
+        if any(not(rect[2]<r[0] or rect[0]>r[2] or rect[3]<r[1] or rect[1]>r[3]) for r in occupied):
+            return False
+        radius=max(30,int(w*.055))*epicenter_scale
+        dx=max(rect[0]-w/2,0,w/2-rect[2])
+        dy=max(rect[1]-h/2,0,h/2-rect[3])
+        return math.hypot(dx,dy)>radius
+""","colisiones compartidas con ciudades y anillas")
+    body=replace(body,
+        "            if any(not(rect[2]<r[0] or rect[0]>r[2] or rect[3]<r[1] or rect[1]>r[3]) for r in occupied):continue",
+        "            if not free(rect):continue","nombres marinos sin colisiones")
+    body=replace(body,
+        "                    if rect[0]<2 or rect[2]>w-2 or rect[1]<2 or rect[3]>h-2: continue",
+        "                    if rect[0]<2 or rect[2]>w-2 or rect[1]<2 or rect[3]>h-2: continue\n                    if not free(rect): continue",
+        "reservas también para Paso Drake y Golfo de California")
+    body=replace(body,
+        "        draw.text((x-text_w/2,y-text_h/2),text,font=font,fill=(215,236,247),stroke_width=stroke,stroke_fill=(28,48,64))",
+        "        draw.text((x-text_w/2-b[0],y-text_h/2-b[1]),text,font=font,fill=(215,236,247),stroke_width=stroke,stroke_fill=(28,48,64))",
+        "huella real del texto marino")
     marine.write_text(body,encoding='utf-8')
     assert matched>=1, 'City font loader changed; inspect font embedding'
 
@@ -660,7 +719,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.9','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.10','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'
