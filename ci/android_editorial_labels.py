@@ -362,7 +362,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     alignment first, then smaller text and a short connected offset only if
     necessary. Optional names never move and may be omitted.
     """
-    from android_territory import focus_label,area_label_candidates
+    from android_territory import focus_label,area_label_candidates,country_label_guard
     ls,os=spans(lat,w,h,span_km)
     rows=display_rows(visible_rows(root,lat,lon,w,h,span_km),lat,lon,span_km)
     # Keep the exact epicenter center unobscured. A nearby city dot can
@@ -478,11 +478,13 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     primary=[r for r in rows if essential_label(r,lat,lon)]
     secondary=[r for r in rows if not essential_label(r,lat,lon)]
     render_points(collect(primary),True)
-    focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font,avoid=occupied)
+    guard=country_label_guard(root,w,h,lat,lon,span_km)
+    focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font,
+                                                     avoid=occupied,span_km=span_km,guard=guard)
     if focus_box is not None:
         occupied.append(focus_box)
     protected=[]
-    def place_area(name,anchors,regional=False,ratio=None):
+    def place_area(name,anchors,regional=False,ratio=None,code=None):
         # The anchor of every country/region label is inside its actual
         # visible polygon. Alternative anchors are allowed ONLY for areas,
         # never for city names or city dots.
@@ -501,6 +503,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                 b=(tx-3,ty-3,tx+tw+3,ty+th+3)
                 if not fits(b) or circle_hits(b,core) or any(intersects(b,p) for p in protected):
                     continue
+                if code is not None and not guard(code,b):
+                    continue
                 draw.text((tx-tb[0],ty-tb[1]),name,font=font,
                           fill=(241,228,193,255) if regional else (255,246,225,255),
                           stroke_width=stroke,stroke_fill=(12,19,24,255))
@@ -512,11 +516,12 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     areas=area_label_candidates(root,lat,lon,ls,os,0)
     central={"GTM","HND","SLV","NIC","CRI","PAN","BLZ"}
     for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in central,-area_font_ratio(q[1],q[0],ls*os,span_km,q[3]),-q[0],q[2])):
-        if focus_country and norm(name)==norm(focus_country):
+        is_focus=bool(focus_country and norm(name)==norm(focus_country))
+        if is_focus and focus_box is not None:
             continue
-        if not show_country_area(name,code,anchors,span_km):
+        if not is_focus and not show_country_area(name,code,anchors,span_km):
             continue
-        place_area(name.upper(),anchors,ratio=area_font_ratio(name,area,ls*os,span_km,anchors))
+        place_area(name.upper(),anchors,ratio=area_font_ratio(name,area,ls*os,span_km,anchors),code=code)
     # State names in the US; three requested Mexican states; selected
     # Russian Far East divisions. Separate budget, not at the expense of
     # the explicitly requested city dots and names.
@@ -528,7 +533,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             continue
         if count>=budget and code!="MEX":
             continue
-        if place_area(name,anchors,True):
+        if place_area(name,anchors,True,code=code):
             count+=1
     render_points(collect(secondary),False)
     return rendered

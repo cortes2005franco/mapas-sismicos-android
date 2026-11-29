@@ -164,14 +164,70 @@ def territory(root,lat,lon):
         return "","",""
     return _territory(str(path),path.stat().st_mtime_ns,float(lat),float(lon))
 
-def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=()):
-    """Label the real jurisdiction close to the epicenter, not over cities."""
-    country,region,_=territory(root,lat,lon)
+def country_label_guard(root,w,h,lat,lon,span_km):
+    """Check the entire text rectangle against real admin-0 land polygons.
+
+    Country labels may extend into nearby water but never onto a different
+    country's land. Work in the same equirectangular viewport as the engine,
+    including antimeridian wrapping. Load geometry only for intersecting
+    bounding boxes, and reuse it during this render.
+    """
+    from android_editorial_labels import spans
+    from shapely.geometry import box
+    from shapely import wkb
+    from contextlib import closing
+    ls,os=spans(lat,w,h,span_km)
+    path=_path(root)
+    if not path.is_file():
+        # Isolated renderer fixtures and the legacy no-atlas path.
+        return lambda code,bounds: True
+    west,east=lon-os/2,lon+os/2
+    south,north=max(-90,lat-ls/2),min(90,lat+ls/2)
+    metadata=[]
+    with closing(sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)) as con:
+        for shift in (-360,0,360):
+            rows=con.execute("SELECT rowid,code,minx,miny,maxx,maxy FROM areas "
+                             "WHERE level=0 AND minx<=? AND maxx>=? AND miny<=? AND maxy>=?",
+                             (east-shift,west-shift,north,south))
+            metadata.extend((rid,code,x0+shift,y0,x1+shift,y1,shift)
+                            for rid,code,x0,y0,x1,y1 in rows)
+    cache={}
+    def safe(code,bounds):
+        x0,y0,x1,y1=bounds
+        left=west+x0/w*os
+        right=west+x1/w*os
+        bottom=lat+(.5-y1/h)*ls
+        top=lat+(.5-y0/h)*ls
+        if bottom< -90 or top>90:
+            return False
+        rects={}
+        for rid,other,a,b,c,d,shift in metadata:
+            if other==code or c<=left or a>=right or d<=bottom or b>=top:
+                continue
+            if rid not in cache:
+                with closing(sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)) as con:
+                    raw=con.execute("SELECT wkb FROM areas WHERE rowid=?",(rid,)).fetchone()[0]
+                cache[rid]=wkb.loads(raw)
+            if shift not in rects:
+                rects[shift]=box(left-shift,bottom,right-shift,top)
+            # Use exact polygon intersection, not a sample of the center.
+            # Reject boundary contact too, to leave a clean border margin.
+            if cache[rid].intersects(rects[shift]):
+                return False
+        return True
+    return safe
+
+
+def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None):
+    """Country-only focus label; never cross onto foreign land."""
+    country,region,code=territory(root,lat,lon)
     if not country:
         return "", "", None
+    # Keep the region available internally for other administrative labels,
+    # but no longer print a region line beneath the country.
     lines=[country.upper()]
-    if region and region.casefold()!=country.casefold():
-        lines.append(region)
+    if guard is None:
+        guard=country_label_guard(root,w,h,lat,lon,span_km)
     radius=max(30,int(w*.055))*scale
     stroke=max(1,round(w/800))
     gap=w*.012
@@ -205,7 +261,11 @@ def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=()):
                 bounds=(x-3,y-3,x+bw+3,y+bh+3)
                 if bounds[0]<3 or bounds[1]<3 or bounds[2]>w-3 or bounds[3]>h-3:
                     continue
+                if not guard(code,bounds):
+                    continue
                 hits=sum(intersects(bounds,b) for b in avoid)
+                if hits:
+                    continue
                 if best is None or hits<best[0]:
                     best=(hits,measured,x,y,bw,bounds)
                 if hits==0: break

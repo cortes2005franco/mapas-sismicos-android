@@ -573,3 +573,67 @@ def test_coquimbo_protected_cities_and_focus_block(tmp_path,monkeypatch):
             shown=draw_labels(ImageDraw.Draw(canvas),tmp_path,*canvas.size,
                               -31.76167,-71.29307,span,epicenter_scale=scale)
             assert {r[0] for r in rows}<=set(shown),(span,scale,shown)
+
+
+
+def test_country_label_entire_rectangle_cannot_cross_foreign_land(tmp_path):
+    import sqlite3
+    from shapely.geometry import box
+    from shapely import wkb
+    from PIL import Image,ImageDraw
+    from android_territory import _path,_init,country_label_guard,focus_label
+    from android_editorial_labels import _font,spans
+    db=_path(tmp_path)
+    db.parent.mkdir()
+    # Synthetic narrow coastal country and broad neighbor. Force the
+    # focus label to move from below the marker, just as in the screenshot.
+    with sqlite3.connect(db) as con:
+        _init(con)
+        for level,code,name,poly in (
+            (0,"CHL","Chile",box(-72,-45,-70,-20)),
+            (0,"ARG","Argentina",box(-70,-45,-50,-20)),
+            (1,"CHL","Coquimbo",box(-72,-35,-70,-29))):
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                        (level,code,name,*poly.bounds,poly.area,wkb.dumps(poly)))
+    w,h=2160,2700
+    lat,lon=-30.9,-71.32
+    span=6000
+    ls,os=spans(lat,w,h,span)
+    boundary=(.5+(-70-lon)/os)*w
+    guard=country_label_guard(tmp_path,w,h,lat,lon,span)
+    assert not guard("CHL",(boundary-8,1300,boundary+8,1320))
+    assert not guard("CHL",(boundary+10,1300,boundary+80,1320))
+    assert guard("CHL",(500,1300,600,1320))
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(w,h)))
+            self.labels=[]
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,name,**kw):
+            self.labels.append(name)
+            return self.impl.text(xy,name,**kw)
+    painter=Probe()
+    # Block the centered-below position; the right candidate is Argentina.
+    avoid=[(900,1400,1250,1700)]
+    country,region,bounds=focus_label(painter,tmp_path,w,h,lat,lon,1,_font,
+                                     avoid=avoid,span_km=span,guard=guard)
+    assert (country,region)==("Chile","Coquimbo")
+    assert bounds and guard("CHL",bounds)
+    assert bounds[2]<=boundary
+    assert painter.labels==["CHILE"]
+
+
+def test_country_label_guard_dateline_and_partial_overlap(tmp_path):
+    from shapely.geometry import box
+    from shapely import wkb
+    from android_territory import _path,_init,country_label_guard
+    db=_path(tmp_path)
+    db.parent.mkdir()
+    with sqlite3.connect(db) as con:
+        _init(con)
+        for code,poly in (("AAA",box(178,-3,180,3)),("BBB",box(-180,-3,-178,3))):
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                        (0,code,code,*poly.bounds,poly.area,wkb.dumps(poly)))
+    guard=country_label_guard(tmp_path,2160,2700,0,179.9,900)
+    assert not guard("AAA",(1090,1300,1250,1400))
+    assert guard("AAA",(950,1300,1050,1400))

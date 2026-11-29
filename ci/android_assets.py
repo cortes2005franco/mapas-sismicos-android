@@ -337,6 +337,19 @@ def _check_atlas(app,engine,Image):
                                   lat,lon,span,sea_mask=mask,epicenter_scale=scale))
             assert must<=names,(span,scale,sorted(must-names))
         print(f'MAPAS_COQUIMBO_CIUDADES span={span} {sorted(must)}',flush=True)
+    # Regression for the actual screenshot: the country label must not
+    # cross Argentina even if the original position is occupied by cities.
+    from android_territory import country_label_guard
+    for lat,lon,code in ((-30.9,-71.32,'CHL'),(53.719,158.079,'RUS'),
+                         (34.05,-118.24,'USA')):
+        for span in (1600,3500,6000,8500):
+            for scale in (1,2):
+                canvas=Image.new('RGBA',(2160,2700))
+                guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
+                country,region,bounds=focus_label(ImageDraw.Draw(canvas),app.data_dir,
+                    *canvas.size,lat,lon,scale,_font,span_km=span,guard=guard)
+                assert country and bounds and guard(code,bounds),(lat,lon,span,scale,bounds)
+        print(f'MAPAS_PAIS_SIN_CRUZAR_FRONTERA {code}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -647,7 +660,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.8','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.9','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'
