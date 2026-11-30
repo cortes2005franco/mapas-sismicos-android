@@ -51,6 +51,33 @@ def patch():
         "        def action():\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
         "        def action():\n            from mobile_data import ensure_cartography\n            ensure_cartography(self.data_dir,self._status)\n            self._status('Generando mapa 4:5...')\n            target=self.export_dir/",
         'generación cartografía y Sentinel')
+    # Only the three requested controls change color. A flat background
+    # avoids Kivy's default gray texture darkening the requested pastel.
+    # Dark foreground ensures legibility; all bindings remain unchanged.
+    s=replace(s,
+        "        body.add_widget(self.scale)\n",
+        "        self.scale.background_normal=''\n"
+        "        self.scale.background_down=''\n"
+        "        self.scale.background_color=(1.0,.86,.38,1)\n"
+        "        self.scale.color=(.10,.15,.20,1)\n"
+        "        body.add_widget(self.scale)\n",
+        'distancia amarilla')
+    s=replace(s,
+        "        self.generate_button=button('Generar mapa PNG',self.generate)\n",
+        "        self.generate_button=button('Generar mapa PNG',self.generate)\n"
+        "        self.generate_button.background_normal=''\n"
+        "        self.generate_button.background_down=''\n"
+        "        self.generate_button.background_color=(.55,.91,.61,1)\n"
+        "        self.generate_button.color=(.10,.15,.20,1)\n",
+        'generar verde claro')
+    s=replace(s,
+        "        self.save_button=button('Guardar último PNG en Galería Android',self.save_gallery)\n",
+        "        self.save_button=button('Guardar último PNG en Galería Android',self.save_gallery)\n"
+        "        self.save_button.background_normal=''\n"
+        "        self.save_button.background_down=''\n"
+        "        self.save_button.background_color=(.52,.79,1.0,1)\n"
+        "        self.save_button.color=(.10,.15,.20,1)\n",
+        'descarga a galería azul claro')
     p.write_text(s,encoding='utf-8')
     assert 'self.download_button=button(' not in s
     assert 'self.sentinel_button=button(' not in s
@@ -274,13 +301,24 @@ def _check_atlas(app,engine,Image):
     from android_epicenter import ICON_NAMES,SIZE_VALUES
     assert app.epicenter_icon.text==ICON_NAMES[0] and tuple(app.epicenter_icon.values)==ICON_NAMES
     assert app.epicenter_size.text=='100%' and tuple(app.epicenter_size.values)==SIZE_VALUES
+    assert SIZE_VALUES[-4:]==('225%','250%','275%','300%')
+    for widget,expected in ((app.generate_button,(.55,.91,.61,1)),
+                            (app.save_button,(.52,.79,1.0,1)),
+                            (app.scale,(1.0,.86,.38,1))):
+        assert all(abs(x-y)<1e-6 for x,y in zip(widget.background_color,expected))
+        assert widget.background_normal=='' and widget.background_down==''
     from android_epicenter import paint
     for kind in ('classic','alternate'):
-        for percent in (100,150,200):
+        for percent in (100,150,200,225,250,275,300):
             marker=Image.new('RGBA',(2160,2700))
             paint(marker,engine._rings,kind,percent)
-            assert marker.getbbox() and marker.getpixel((1080,1350))[3]>0
-    for kind,percent in (('classic',150),('alternate',100),('alternate',200)):
+            bounds=marker.getbbox()
+            assert bounds and marker.getpixel((1080,1350))[3]>0
+            assert 0<bounds[0]<bounds[2]<2160 and 0<bounds[1]<bounds[3]<2700
+            assert abs((bounds[0]+bounds[2])/2-1080)<4
+            assert abs((bounds[1]+bounds[3])/2-1350)<4
+    for kind,percent in (('classic',150),('alternate',100),('alternate',200),
+                         ('classic',300),('alternate',300)):
         path=Path(app.user_data_dir)/f'epicentro_opcion_{kind}_{percent}.png'
         try:
             result=engine.generate(-58,-65,resolution=(2160,2700),span_km=900,
@@ -332,7 +370,7 @@ def _check_atlas(app,engine,Image):
         mask=editorial_ocean_mask(app.data_dir,lat,lon,canvas.size,span)
         visible={r[0] for r in visible_rows(app.data_dir,lat,lon,*canvas.size,span)}
         must={'Illapel','Valparaíso','Santiago'} & visible
-        for scale in (1,2):
+        for scale in (1,2,3):
             names=set(draw_labels(ImageDraw.Draw(canvas),app.data_dir,*canvas.size,
                                   lat,lon,span,sea_mask=mask,epicenter_scale=scale))
             assert must<=names,(span,scale,sorted(must-names))
@@ -367,21 +405,22 @@ def _check_atlas(app,engine,Image):
                                     (-58,-65,(2800,6000)),
                                     (29.5,-113.0,(2800,6000))):
         for span in spans_to_check:
-            canvas=Image.new('RGBA',(2160,2700))
-            probe=LabelProbe(canvas)
-            draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span)
-            names={name for _,name in probe.boxes}
-            if lat==7.59060:
-                assert 'PANAMÁ' in names and 'Los Santos' not in names,(span,names)
-                guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
-                bounds=next(b for b,name in probe.boxes if name=='PANAMÁ')
-                assert guard('PAN',bounds)
-                own,foreign=guard.proximity('PAN',bounds,canvas.width*.022+4)
-                assert own<=canvas.width*.022+4,(span,bounds,own)
-                assert own==0 or own<=foreign+1,(span,own,foreign)
-            if lat==-58:
-                assert 'Paso Drake' in names,(span,names)
-            print(f'MAPAS_ETIQUETAS_SIN_COLISION lat={lat} lon={lon} span={span}',flush=True)
+            for marker_scale in (1,3):
+                canvas=Image.new('RGBA',(2160,2700))
+                probe=LabelProbe(canvas)
+                draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span,epicenter_scale=marker_scale)
+                names={name for _,name in probe.boxes}
+                if lat==7.59060:
+                    assert 'PANAMÁ' in names and 'Los Santos' not in names,(span,marker_scale,names)
+                    guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
+                    bounds=next(b for b,name in probe.boxes if name=='PANAMÁ')
+                    assert guard('PAN',bounds)
+                    own,foreign=guard.proximity('PAN',bounds,canvas.width*.022+4)
+                    assert own<=canvas.width*.022+4,(span,bounds,own)
+                    assert own==0 or own<=foreign+1,(span,own,foreign)
+                if lat==-58:
+                    assert 'Paso Drake' in names,(span,marker_scale,names)
+                print(f'MAPAS_ETIQUETAS_SIN_COLISION lat={lat} lon={lon} span={span} icono={marker_scale}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -719,7 +758,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.10','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.11','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

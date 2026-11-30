@@ -3,7 +3,7 @@ from pathlib import Path
 from functools import lru_cache
 
 ICON_NAMES=("Actual (predeterminado)","Alternativo (ondas luminosas)")
-SIZE_VALUES=("100%","110%","125%","150%","175%","200%")
+SIZE_VALUES=("100%","110%","125%","150%","175%","200%","225%","250%","275%","300%")
 DEFAULT_ICON=ICON_NAMES[0]
 
 def selection(icon=DEFAULT_ICON,size="100%"):

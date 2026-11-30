@@ -317,6 +317,11 @@ def test_marker_defaults_are_identical_and_sizes_are_centered():
     assert selection()==("classic",100)
     assert selection(ICON_NAMES[1],"175%")==("alternate",175)
     assert SIZE_VALUES[0]=="100%"
+    assert SIZE_VALUES[-4:]==("225%","250%","275%","300%")
+    for name in ICON_NAMES:
+        for value in SIZE_VALUES:
+            assert selection(name,value)[1]==int(value[:-1])
+    with pytest.raises(ValueError): selection(ICON_NAMES[0],"325%")
     w,h=2160,2700
     original=Image.new("RGBA",(w,h))
     engine._rings(ImageDraw.Draw(original),w/2,h/2,max(30,int(w*.055)))
@@ -324,14 +329,15 @@ def test_marker_defaults_are_identical_and_sizes_are_centered():
     assert original.tobytes()==default.tobytes()
     for kind in ("classic","alternate"):
         bounds=[]
-        for value in (100,150,200):
+        for value in map(lambda s:int(s[:-1]),SIZE_VALUES):
             im=paint(Image.new("RGBA",(w,h)),engine._rings,kind,value)
             b=im.getbbox()
             assert b is not None and im.getpixel((w//2,h//2))[3]>0
             assert abs((b[0]+b[2])/2-w/2)<4
             assert abs((b[1]+b[3])/2-h/2)<4
             bounds.append(b[2]-b[0])
-        assert bounds[0]<bounds[1]<bounds[2]
+        assert all(x<y for x,y in zip(bounds,bounds[1:]))
+        assert abs(bounds[-1]/bounds[0]-3)<.06
     with pytest.raises(ValueError): selection("otro","100%")
     with pytest.raises(ValueError): paint(Image.new("RGBA",(w,h)),engine._rings,"classic",999)
     src=(Path(__file__).resolve().parents[1]/"main.py").read_text()
@@ -410,7 +416,7 @@ def test_zoom_density_and_icon_never_move_city(tmp_path):
     first=Probe()
     second=Probe()
     draw_labels(first,tmp_path,w,h,lat,lon,6000,epicenter_scale=1)
-    draw_labels(second,tmp_path,w,h,lat,lon,6000,epicenter_scale=2)
+    draw_labels(second,tmp_path,w,h,lat,lon,6000,epicenter_scale=3)
     for name in first.texts.keys() & second.texts.keys():
         assert first.texts[name]==second.texts[name]
     x=(.5+((rows[0][2]-lon+180)%360-180)/os)*w
@@ -571,7 +577,7 @@ def test_coquimbo_protected_cities_and_focus_block(tmp_path,monkeypatch):
                         [(str(i),*row) for i,row in enumerate(rows)])
     monkeypatch.setattr(android_territory,"territory",lambda *args:("Chile","Coquimbo","CHL"))
     for span in (1600,2800,6000,8500):
-        for scale in (1,2):
+        for scale in (1,2,3):
             canvas=Image.new("RGBA",(2160,2700))
             shown=draw_labels(ImageDraw.Draw(canvas),tmp_path,*canvas.size,
                               -31.76167,-71.29307,span,epicenter_scale=scale)
@@ -666,13 +672,13 @@ def test_marine_reservations_cover_actual_text_and_avoid_other_labels(tmp_path):
         reserved=[existing]
         drawn=render_marine_labels(probe,tmp_path,0,0,(w,h),3500,
                                    areas=[(name,1,box(-20,-20,20,20))],
-                                   reserved=reserved,epicenter_scale=2)
+                                   reserved=reserved,epicenter_scale=3)
         assert drawn and len(probe.boxes)==1 and len(reserved)==2,(name,drawn)
         b=probe.boxes[0];r=reserved[-1]
         assert r[0]<=b[0]<=b[2]<=r[2] and r[1]<=b[1]<=b[3]<=r[3]
         assert not (b[0]<existing[2] and b[2]>existing[0] and b[1]<existing[3] and b[3]>existing[1])
         dx=max(r[0]-w/2,0,w/2-r[2]);dy=max(r[1]-h/2,0,h/2-r[3])
-        assert (dx*dx+dy*dy)**.5>2*int(w*.055)
+        assert (dx*dx+dy*dy)**.5>3*int(w*.055)
 
 
 def test_focus_panama_near_own_land_and_not_over_marine_name(tmp_path):
@@ -695,7 +701,7 @@ def test_focus_panama_near_own_land_and_not_over_marine_name(tmp_path):
         guard=country_label_guard(tmp_path,w,h,lat,lon,span)
         # Occupied ocean name directly south of the marker.
         marine=(850,1500,1300,1640)
-        for scale in (1,2):
+        for scale in (1,2,3):
             canvas=Image.new("RGBA",(w,h))
             country,_,b=focus_label(ImageDraw.Draw(canvas),tmp_path,w,h,lat,lon,scale,_font,
                                      avoid=[marine],span_km=span,guard=guard)
