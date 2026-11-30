@@ -277,7 +277,14 @@ CARIBBEAN_MINOR_CITY_CODES=frozenset({
 def in_caribbean_label_zone(lat,lon):
     return 0<=lat<=30 and -90<=((lon+180)%360-180)<=-50
 
+# Sovereign island countries must retain their country names, even in
+# overview maps. Keep the earlier compact type and optional dependency
+# / secondary city filtering to prevent Caribbean clutter.
+CARIBBEAN_SOVEREIGN_CODES=frozenset({"ATG","BHS","BRB","DMA","GRD","KNA","LCA","VCT"})
+
 def show_country_area(name,code,anchors,span_km):
+    if code in CARIBBEAN_SOVEREIGN_CODES:
+        return True
     if span_km<=CARIBBEAN_DETAIL_MAX_KM or not anchors:
         return True
     if not all(in_caribbean_label_zone(y,x) for y,x in anchors):
@@ -517,17 +524,79 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                 occupied.append(b)
                 return True
         return False
-    # Keep Central American mainland countries visible. In wide Caribbean
-    # maps omit minor island/overseas labels instead of shrinking a crowd.
+    def recover_country(name,code,anchors,ratio):
+        """Mandatory country fallback: never confuse the country with a
+        neighbor, never hide its name merely because a large icon covers
+        its territory. Only the exact epicenter point stays inviolable.
+        Keep existing city and marine rectangles, try smaller lettering
+        and nearby coast positions. No country point or border is moved."""
+        initial=max(10,round(w*ratio))
+        minimum=max(9,round(w*.0055))
+        stroke=max(1,round(w/1150))
+        # Limit displacement relative to real country geometry, as for
+        # the normal focus label. Clamp text at clipped viewport edges.
+        coast_gap=max(10,w*.022)
+        pixels=[((.5+(clon-lon)/os)*w,(.5-(clat-lat)/ls)*h)
+                for clat,clon in anchors]
+        # The main red disk may underlie the label, exactly as for
+        # essential city names. Never obscure its exact center.
+        for size in dict.fromkeys((initial,round(initial*.83),round(initial*.68),
+                                  max(minimum,round(initial*.5)),minimum)):
+            font=_font(max(minimum,size))
+            tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
+            tw,th=tb[2]-tb[0],tb[3]-tb[1]
+            # Try the actual country anchors first, then local offsets.
+            # Search both water and land, but reject foreign territory.
+            for step in (0,w*.006,w*.012,w*.022,w*.035,w*.055,w*.08):
+                best=None
+                for x,y in pixels:
+                    offsets=((0,0),) if step==0 else (
+                        (step*math.cos(k*math.pi/8),step*math.sin(k*math.pi/8))
+                        for k in range(16))
+                    for dx,dy in offsets:
+                        tx=max(6,min(w-tw-6,x+dx-tw/2))
+                        ty=max(6,min(h-th-6,y+dy-th/2))
+                        b=(tx-3,ty-3,tx+tw+3,ty+th+3)
+                        if not fits(b) or circle_hits(b,exact_center):
+                            continue
+                        if not guard(code,b):
+                            continue
+                        own,foreign=guard.proximity(code,b,coast_gap)
+                        if own>coast_gap or (own>0 and foreign+1<own):
+                            continue
+                        score=(own>0,circle_hits(b,core),own,abs(dx)+abs(dy))
+                        if best is None or score<best[0]:
+                            best=(score,tx,ty,b)
+                        if score[:3]==(False,False,0):
+                            break
+                    if best and best[0][:3]==(False,False,0):
+                        break
+                if best:
+                    _,tx,ty,b=best
+                    draw.text((tx-tb[0],ty-tb[1]),name,font=font,
+                              fill=(255,246,225,255),stroke_width=stroke,
+                              stroke_fill=(12,19,24,255))
+                    occupied.append(b)
+                    return True
+        return False
+
+    # Keep all visible sovereign country names. Preserve the normal layout
+    # where it works; retry omissions before the optional region/city pass.
     areas=area_label_candidates(root,lat,lon,ls,os,0)
     central={"GTM","HND","SLV","NIC","CRI","PAN","BLZ"}
+    pending=[]
     for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in central,-area_font_ratio(q[1],q[0],ls*os,span_km,q[3]),-q[0],q[2])):
         is_focus=bool(focus_country and norm(name)==norm(focus_country))
         if is_focus and focus_box is not None:
             continue
         if not is_focus and not show_country_area(name,code,anchors,span_km):
             continue
-        place_area(name.upper(),anchors,ratio=area_font_ratio(name,area,ls*os,span_km,anchors),code=code)
+        ratio=area_font_ratio(name,area,ls*os,span_km,anchors)
+        if not place_area(name.upper(),anchors,ratio=ratio,code=code):
+            pending.append((area,name,code,anchors,ratio,is_focus))
+    # Smaller / focused countries have the least available space.
+    for area,name,code,anchors,ratio,is_focus in sorted(pending,key=lambda q:(not q[5],q[0],q[2])):
+        recover_country(name.upper(),code,anchors,ratio)
     # State names in the US; three requested Mexican states; selected
     # Russian Far East divisions. Separate budget, not at the expense of
     # the explicitly requested city dots and names.

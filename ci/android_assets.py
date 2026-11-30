@@ -421,6 +421,26 @@ def _check_atlas(app,engine,Image):
                 if lat==-58:
                     assert 'Paso Drake' in names,(span,marker_scale,names)
                 print(f'MAPAS_ETIQUETAS_SIN_COLISION lat={lat} lon={lon} span={span} icono={marker_scale}',flush=True)
+    # User screenshot: Costa Rica and its neighbors must remain labeled
+    # even when the 300% marker covers much of Central America.
+    from android_territory import area_label_candidates
+    lat,lon=9.03566,-84.89859
+    for span in (3500,6000,8500):
+        canvas=Image.new('RGBA',(2160,2700))
+        ls,os=spans(lat,*canvas.size,span)
+        central={'CRI','GTM','HND','NIC','SLV','PAN','BLZ'}
+        countries={name.upper():code for _,name,code,_ in
+                   area_label_candidates(app.data_dir,lat,lon,ls,os,0) if code in central}
+        assert countries.get('COSTA RICA')=='CRI'
+        guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
+        for marker_scale in (1,3):
+            probe=LabelProbe(canvas)
+            draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span,epicenter_scale=marker_scale)
+            by_name={name:b for b,name in probe.boxes}
+            assert set(countries)<=set(by_name),(span,marker_scale,set(countries)-set(by_name))
+            for name,code in countries.items():
+                assert guard(code,by_name[name]),(span,marker_scale,name)
+            print(f'MAPAS_COSTA_RICA_PAISES span={span} icono={marker_scale}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -758,7 +778,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.11','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.12','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

@@ -480,7 +480,7 @@ def test_small_island_country_typography():
     assert area_font_ratio("Barbados",10,12,450)==major
 
 
-def test_caribbean_overview_omits_island_labels_but_close_view_keeps_them(tmp_path,monkeypatch):
+def test_caribbean_overview_keeps_sovereign_names_but_omits_dependencies(tmp_path,monkeypatch):
     import android_territory
     from android_editorial_labels import draw_labels
     from PIL import Image,ImageDraw
@@ -508,7 +508,9 @@ def test_caribbean_overview_omits_island_labels_but_close_view_keeps_them(tmp_pa
     probe=Probe()
     draw_labels(probe,tmp_path,w,h,9,-66,3500)
     assert probe.sizes["VENEZUELA"]>=36
-    for name in ("DOMINICA","SANTA LUCÍA","BARBADOS","FRANCIA","ANGUILA"):
+    for name in ("DOMINICA","SANTA LUCÍA","BARBADOS"):
+        assert name in probe.sizes and probe.sizes[name]<=18,probe.sizes
+    for name in ("FRANCIA","ANGUILA"):
         assert name not in probe.sizes,probe.sizes
     # Same drawing code at a close scale keeps local geographic labels.
     from android_editorial_labels import show_country_area
@@ -538,9 +540,9 @@ def test_caribbean_overview_removes_secondary_island_capitals():
     assert {r[0] for r in display_rows(rows,14.56735,-61.56288,3500)}=={
         "Caracas","Santo Domingo","Port of Spain","Bogotá"}
     assert "San Juan" in {r[0] for r in display_rows(rows,18.46,-66.1,900)}
+    assert show_country_area("San Cristóbal y Nieves","KNA",((17.3,-62.7),),6000)
     for name,code,anchor in (
         ("Islas Vírgenes de los Estados Unidos","USV",(18.3,-64.9)),
-        ("San Cristóbal y Nieves","KNA",(17.3,-62.7)),
         ("Isla Serranilla","SER",(15.8,-79.8)),
         ("Francia","FRA",(4.2,-53.1)),
         ("Puerto Rico","PRI",(18.2,-66.5))):
@@ -709,3 +711,47 @@ def test_focus_panama_near_own_land_and_not_over_marine_name(tmp_path):
             assert not (b[0]<marine[2] and b[2]>marine[0] and b[1]<marine[3] and b[3]>marine[1])
             own,foreign=guard.proximity("PAN",b,w*.022)
             assert own<=w*.022 and (own==0 or own<=foreign+1),(span,scale,b,own,foreign)
+
+
+
+def test_costa_rica_country_survives_large_epicenter(tmp_path):
+    from shapely.geometry import box
+    from shapely import wkb
+    from android_territory import _init,_path,country_label_guard
+    from android_editorial_labels import draw_labels
+    from PIL import Image,ImageDraw
+    db=_path(tmp_path);db.parent.mkdir()
+    lat,lon=9.03566,-84.89859
+    # Small synthetic coastal country entirely near the red disk, with
+    # neighboring land to the north and southeast. No real data replaced.
+    with sqlite3.connect(db) as con:
+        _init(con)
+        for code,name,poly in (("CRI","Costa Rica",box(-85.0,8.95,-84.8,9.14)),
+                              ("NIC","Nicaragua",box(-86.5,9.15,-84.1,11.5)),
+                              ("PAN","Panamá",box(-84.79,7.5,-82.5,8.94))):
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                        (0,code,name,*poly.bounds,poly.area,wkb.dumps(poly)))
+    w,h=2160,2700
+    for span in (3500,6000,8500):
+        class Probe:
+            def __init__(self):
+                self.impl=ImageDraw.Draw(Image.new("RGBA",(w,h)))
+                self.boxes={}
+            def __getattr__(self,key): return getattr(self.impl,key)
+            def text(self,xy,name,**kw):
+                b=self.impl.textbbox(xy,name,font=kw["font"],stroke_width=kw["stroke_width"])
+                assert not any(b[0]<q[2] and b[2]>q[0] and b[1]<q[3] and b[3]>q[1] for q in self.boxes.values())
+                self.boxes[name]=b
+                return self.impl.text(xy,name,**kw)
+        probe=Probe()
+        # No cities are needed for this regression: the marker alone
+        # caused the old country fallback to reject every interior anchor.
+        folder=tmp_path/"cities";folder.mkdir(exist_ok=True)
+        with sqlite3.connect(folder/"geonames_fast.sqlite3") as con:
+            con.execute("CREATE TABLE IF NOT EXISTS editorial(geonameid TEXT,name TEXT,lat REAL,lon REAL,pop INTEGER,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER)")
+        draw_labels(probe,tmp_path,w,h,lat,lon,span,epicenter_scale=3)
+        assert {"COSTA RICA","NICARAGUA","PANAMÁ"}<=set(probe.boxes),(span,probe.boxes)
+        guard=country_label_guard(tmp_path,w,h,lat,lon,span)
+        b=probe.boxes["COSTA RICA"]
+        assert guard("CRI",b)
+        assert not (b[0]<=w/2<=b[2] and b[1]<=h/2<=b[3])
