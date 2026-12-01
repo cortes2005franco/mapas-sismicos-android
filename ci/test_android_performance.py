@@ -341,8 +341,8 @@ def test_marker_defaults_are_identical_and_sizes_are_centered():
     with pytest.raises(ValueError): selection("otro","100%")
     with pytest.raises(ValueError): paint(Image.new("RGBA",(w,h)),engine._rings,"classic",999)
     src=(Path(__file__).resolve().parents[1]/"main.py").read_text()
-    assert "request_key=(lat,lon,span,tuple(res),style,marker,percent)" in src
-    assert "notify=self._status,icon=marker,icon_percent=percent)" in src
+    assert "request_key=(lat,lon,span,tuple(res),style,marker,percent,countries_only)" in src
+    assert "notify=self._status,icon=marker,icon_percent=percent,countries_only=countries_only)" in src
 
 
 
@@ -755,3 +755,81 @@ def test_costa_rica_country_survives_large_epicenter(tmp_path):
         b=probe.boxes["COSTA RICA"]
         assert guard("CRI",b)
         assert not (b[0]<=w/2<=b[2] and b[1]<=h/2<=b[3])
+
+
+
+def test_countries_only_skips_cities_regions_and_marine(tmp_path,monkeypatch):
+    import android_editorial_labels as editorial
+    import android_territory
+    import marine_labels
+    from PIL import Image,ImageDraw
+    w,h=2160,2700
+    (tmp_path/"marine").mkdir()
+    calls=[]
+    def visible(*args):
+        calls.append("cities")
+        return [("San José",9.95,-84.08,300000,"CR","08","PPLC",5)]
+    def areas(root,lat,lon,ls,os,level):
+        calls.append(("areas",level))
+        if level==1:
+            return [(50,"California","USA",((15,-84),))]
+        return [(10,"Costa Rica","CRI",((9.5,-85),)),
+                (12,"Panamá","PAN",((8,-80),))]
+    def marine(draw,*args,**kw):
+        calls.append("marine")
+        draw.text((40,40),"OCÉANO PACÍFICO",font=editorial._font(20))
+    monkeypatch.setattr(editorial,"visible_rows",visible)
+    monkeypatch.setattr(android_territory,"area_label_candidates",areas)
+    monkeypatch.setattr(marine_labels,"render_marine_labels",marine)
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(w,h)))
+            self.names=[]
+            self.dots=0
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,name,**kw):
+            self.names.append(name)
+            return self.impl.text(xy,name,**kw)
+        def ellipse(self,*args,**kw):
+            self.dots+=1
+            return self.impl.ellipse(*args,**kw)
+    full=Probe()
+    editorial.draw_labels(full,tmp_path,w,h,9.03566,-84.89859,3500)
+    assert "San José" in full.names and "OCÉANO PACÍFICO" in full.names
+    assert "California" in full.names and full.dots
+    calls.clear()
+    only=Probe()
+    assert editorial.draw_labels(only,tmp_path,w,h,9.03566,-84.89859,3500,
+                                 countries_only=True,epicenter_scale=3)==[]
+    assert set(only.names)=={"COSTA RICA","PANAMÁ"} and only.dots==0
+    assert calls==[("areas",0)]
+
+
+def test_generate_countries_only_routes_to_editorial_even_without_city_index(tmp_path,monkeypatch):
+    import engine
+    import android_editorial_labels
+    import android_country_borders
+    (tmp_path/"relief").mkdir()
+    (tmp_path/"cities").mkdir()
+    (tmp_path/"cities"/"cities1000.txt").write_text("",encoding="utf-8")
+    (tmp_path/"marine").mkdir()
+    monkeypatch.setattr(engine,"DATA",tmp_path)
+    monkeypatch.setattr(engine,"render_background",lambda root,lat,lon,size,km,**kw:Image.new("RGB",size,(4,42,71)))
+    monkeypatch.setattr(android_country_borders,"overlay_borders",lambda root,lat,lon,size,km:Image.new("RGBA",size))
+    monkeypatch.setattr(android_editorial_labels,"ready",lambda root:False)
+    calls=[]
+    monkeypatch.setattr(engine,"border_overlay",lambda root,lat,lon,size,km:(Image.new("RGBA",size),None))
+    def unexpected(*args,**kw): raise AssertionError("Legacy or marine labels in countries-only mode")
+    monkeypatch.setattr(engine,"render_marine_labels",unexpected)
+    monkeypatch.setattr(engine,"draw_labels",unexpected)
+    monkeypatch.setattr(engine,"_render_local_labels",unexpected)
+    def editorial_labels(draw,root,w,h,lat,lon,km,**kw):
+        assert kw=={"epicenter_scale":3,"countries_only":True}
+        calls.append(km)
+    monkeypatch.setattr(android_editorial_labels,"draw_labels",editorial_labels)
+    out=tmp_path/"only.png"
+    engine.generate(9,-85,resolution=(1080,1350),span_km=3500,style="sentinel_2016",
+                    output=out,icon_percent=300,countries_only=True)
+    assert calls==[3500]
+    with Image.open(out) as im:
+        assert im.size==(1080,1350) and im.getpixel((540,675))==(255,0,0)

@@ -117,7 +117,7 @@ def _editorial_engine(source):
     # reservations. Keep the old path only for the legacy renderer.
     source=replace_once(source,
         ' if (DATA/"marine").exists():\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
-        ' if (DATA/"marine").exists() and not _editorial_labels_enabled:\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
+        ' if (DATA/"marine").exists() and not _editorial_labels_enabled and not countries_only:\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
         "etiquetas marítimas con reservas compartidas")
     original_labels=(
         " if span_km>=SPAN_MIN:\n"
@@ -126,7 +126,9 @@ def _editorial_engine(source):
         "  _render_local_labels(draw,w,h,lat,lon,lat_span,span_km,pixel_geo)\n"
     )
     new_labels=(
-        " if _editorial_labels_enabled:\n"
+        " if countries_only:\n"
+        "  _draw_editorial(draw,DATA,w,h,lat,lon,span_km,epicenter_scale=icon_percent/100,countries_only=True)\n"
+        " elif _editorial_labels_enabled:\n"
         "  if icon_percent==100:\n"
         "   _draw_editorial(draw,DATA,w,h,lat,lon,span_km)\n"
         "  else:\n"
@@ -203,7 +205,7 @@ def apply(root):
     assert border_calls==1, f"Motor geográfico incompatible: render_background={border_calls}"
     source=replace_once(source,
         'def generate(lat,lon,resolution=(2160,2700),span_km=450,output=None,style="natural_i",notify=None):',
-        'def generate(lat,lon,resolution=(2160,2700),span_km=450,output=None,style="natural_i",notify=None,*,icon="classic",icon_percent=100):',
+        'def generate(lat,lon,resolution=(2160,2700),span_km=450,output=None,style="natural_i",notify=None,*,icon="classic",icon_percent=100,countries_only=False):',
         "selector de icono en motor")
     source=replace_once(source,
         " _rings(od,w/2,h/2,max(30,int(w*.055)))",
@@ -281,7 +283,10 @@ def apply(root):
         "        body.add_widget(self.epicenter_icon)\n"
         "        label('Tamaño del icono')\n"
         "        self.epicenter_size=Spinner(text='100%',values=SIZE_VALUES,size_hint_y=None,height=dp(49))\n"
-        "        body.add_widget(self.epicenter_size)\n",
+        "        body.add_widget(self.epicenter_size)\n"
+        "        label('Nombres en el mapa')\n"
+        "        self.label_mode=Spinner(text='Mapa completo',values=('Mapa completo','Solo países'),size_hint_y=None,height=dp(49))\n"
+        "        body.add_widget(self.label_mode)\n",
         "selectores de icono y porcentaje")
     # Accept full pasted emergency bulletins, dates, descriptions and line breaks.
     # Parsing happens only when Generate is tapped; the raw text stays editable.
@@ -415,17 +420,18 @@ def apply(root):
         "            lat,lon,span,res,style=self._selected()\n"
         "            from android_epicenter import selection as marker_selection\n"
         "            marker,percent=marker_selection(self.epicenter_icon.text,self.epicenter_size.text)\n"
+        "            countries_only=self.label_mode.text=='Solo países'\n"
         "        except ValueError as exc:",
         "capturar selección de icono")
     source=replace_once(source,
         "            request_key=(lat,lon,span,tuple(res),style)",
-        "            request_key=(lat,lon,span,tuple(res),style,marker,percent)",
+        "            request_key=(lat,lon,span,tuple(res),style,marker,percent,countries_only)",
         "caché incluye icono y porcentaje")
     source=replace_once(source,
         "                path=generate(lat,lon,resolution=res,span_km=span,style=style,output=target,\n"
         "                              notify=self._status)",
         "                path=generate(lat,lon,resolution=res,span_km=span,style=style,output=target,\n"
-        "                              notify=self._status,icon=marker,icon_percent=percent)",
+        "                              notify=self._status,icon=marker,icon_percent=percent,countries_only=countries_only)",
         "generar PNG con el icono seleccionado")
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 3  # smoke, generate, deferred warm-up

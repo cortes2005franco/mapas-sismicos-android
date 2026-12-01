@@ -362,7 +362,7 @@ def area_font_ratio(name,area,view_area,span_km,anchors=()):
         return .013
     return .017
 
-def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0):
+def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0,countries_only=False):
     """Stable city anchors, country-first hierarchy and bounded density.
 
     City dots always use true coordinates. Essential names try their normal
@@ -371,7 +371,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     """
     from android_territory import focus_label,area_label_candidates,country_label_guard
     ls,os=spans(lat,w,h,span_km)
-    rows=display_rows(visible_rows(root,lat,lon,w,h,span_km),lat,lon,span_km)
+    rows=[] if countries_only else display_rows(visible_rows(root,lat,lon,w,h,span_km),lat,lon,span_km)
     # Keep the exact epicenter center unobscured. A nearby city dot can
     # appear over the red disk at its own true location, notably Taltal.
     core=max(4,w*.019*epicenter_scale)
@@ -379,7 +379,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     outer=max(30,int(w*.055))*epicenter_scale
     center=(w/2,h/2)
     occupied=[(0,h-w*.014,w,h)]
-    if sea_mask is None and (Path(root)/"editorial_v1"/"coast_r00_c00.png").is_file():
+    if not countries_only and sea_mask is None and (Path(root)/"editorial_v1"/"coast_r00_c00.png").is_file():
         from offline_reference_palette import editorial_ocean_mask
         sea_mask=editorial_ocean_mask(root,lat,lon,(w,h),span_km)
     if sea_mask is not None:
@@ -487,7 +487,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     render_points(collect(primary),True)
     # All text layers share the exact same reservations. Marine names
     # choose a free position in their own polygon before country names.
-    if (Path(root)/"marine").exists():
+    if not countries_only and (Path(root)/"marine").exists():
         from marine_labels import render_marine_labels
         render_marine_labels(draw,root,lat,lon,(w,h),span_km,
                              reserved=occupied,epicenter_scale=epicenter_scale)
@@ -597,6 +597,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     # Smaller / focused countries have the least available space.
     for area,name,code,anchors,ratio,is_focus in sorted(pending,key=lambda q:(not q[5],q[0],q[2])):
         recover_country(name.upper(),code,anchors,ratio)
+    if countries_only:
+        return rendered
     # State names in the US; three requested Mexican states; selected
     # Russian Far East divisions. Separate budget, not at the expense of
     # the explicitly requested city dots and names.

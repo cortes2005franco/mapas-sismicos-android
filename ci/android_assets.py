@@ -302,6 +302,8 @@ def _check_atlas(app,engine,Image):
     assert app.epicenter_icon.text==ICON_NAMES[0] and tuple(app.epicenter_icon.values)==ICON_NAMES
     assert app.epicenter_size.text=='100%' and tuple(app.epicenter_size.values)==SIZE_VALUES
     assert SIZE_VALUES[-4:]==('225%','250%','275%','300%')
+    assert app.label_mode.text=='Mapa completo'
+    assert tuple(app.label_mode.values)==('Mapa completo','Solo países')
     for widget,expected in ((app.generate_button,(.55,.91,.61,1)),
                             (app.save_button,(.52,.79,1.0,1)),
                             (app.scale,(1.0,.86,.38,1))):
@@ -441,6 +443,37 @@ def _check_atlas(app,engine,Image):
             for name,code in countries.items():
                 assert guard(code,by_name[name]),(span,marker_scale,name)
             print(f'MAPAS_COSTA_RICA_PAISES span={span} icono={marker_scale}',flush=True)
+    # Countries-only mode: test all actual scale options with the real
+    # atlas, including the large icon, and ensure no other labels sneak in.
+    from android_editorial_labels import show_country_area
+    for lat,lon in ((9.03566,-84.89859),(-30.9,-71.32),(35,-115)):
+        for span in (250,450,900,1200,1600,2200,2800,3500,6000,8500):
+            canvas=Image.new('RGBA',(2160,2700))
+            ls,os=spans(lat,*canvas.size,span)
+            allowed={name.upper() for _,name,code,anchors in
+                     area_label_candidates(app.data_dir,lat,lon,ls,os,0)}
+            from android_territory import territory
+            focus=territory(app.data_dir,lat,lon)[0].upper()
+            if focus:
+                allowed.add(focus)
+            probe=LabelProbe(canvas)
+            shown=draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span,
+                              epicenter_scale=3,countries_only=True)
+            names={name for _,name in probe.boxes}
+            assert not shown and names<=allowed,(lat,lon,span,names-allowed)
+            if focus:
+                assert focus in names,(lat,lon,span,focus,names)
+            print(f'MAPAS_SOLO_PAISES {lat} {lon} {span}',flush=True)
+    target=Path(app.user_data_dir)/'regression_solo_paises.png'
+    try:
+        result=engine.generate(9.03566,-84.89859,resolution=(2160,2700),span_km=3500,
+                               style='sentinel_2016',output=target,icon_percent=300,
+                               countries_only=True)
+        with Image.open(result) as im:
+            im.load()
+            assert im.size==(2160,2700) and im.getpixel((1080,1350))==(255,0,0)
+    finally:
+        target.unlink(missing_ok=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -778,7 +811,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.12','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.13','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'
