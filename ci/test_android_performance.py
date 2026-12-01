@@ -341,8 +341,8 @@ def test_marker_defaults_are_identical_and_sizes_are_centered():
     with pytest.raises(ValueError): selection("otro","100%")
     with pytest.raises(ValueError): paint(Image.new("RGBA",(w,h)),engine._rings,"classic",999)
     src=(Path(__file__).resolve().parents[1]/"main.py").read_text()
-    assert "request_key=(lat,lon,span,tuple(res),style,marker,percent,countries_only)" in src
-    assert "notify=self._status,icon=marker,icon_percent=percent,countries_only=countries_only)" in src
+    assert "request_key=(lat,lon,span,tuple(res),style,marker,percent,countries_only,language)" in src
+    assert "notify=self._status,icon=marker,icon_percent=percent,countries_only=countries_only,language=language)" in src
 
 
 
@@ -833,3 +833,48 @@ def test_generate_countries_only_routes_to_editorial_even_without_city_index(tmp
     assert calls==[3500]
     with Image.open(out) as im:
         assert im.size==(1080,1350) and im.getpixel((540,675))==(255,0,0)
+
+
+
+def test_english_names_use_same_geonames_id_and_reject_old_names():
+    from android_editorial_labels import english_alternates,english_city
+    lines=["1\t10\ten\tOld Name\t1\t\t\t1",
+           "2\t10\tes\tCiudad\t1\t\t\t",
+           "3\t10\ten\tShort\t\t1\t\t",
+           "4\t10\ten\tCorrect City\t1\t\t\t",
+           "5\t20\ten\tOther City\t1\t\t\t"]
+    names=english_alternates({"10"},lines)
+    assert names=={"10":"Correct City"}
+    assert english_city(("10","Ciudad",0,0,1000,"XX","01","PPLA","Ciudad",""),"Ciudad",names)=="Correct City"
+    assert english_city(("10","Copiapó",0,0,1000,"CL","01","PPLA","Copiapo",""),"Copiapó",names)=="Copiapó"
+
+
+def test_english_area_labels_do_not_change_geometry(tmp_path):
+    from android_territory import _path,_init,_english_name,area_english_name,territory,focus_label
+    from android_editorial_labels import _font
+    from shapely.geometry import box
+    from shapely import wkb
+    from PIL import Image,ImageDraw
+    db=_path(tmp_path);db.parent.mkdir()
+    with sqlite3.connect(db) as con:
+        _init(con)
+        poly=box(-120,30,-110,40)
+        con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                    (0,"USA","Estados Unidos",*poly.bounds,poly.area,wkb.dumps(poly)))
+        con.execute("INSERT INTO area_english VALUES(?,?,?,?)",(0,"USA","Estados Unidos","United States"))
+    assert _english_name({"name_en":"Mexico"},0,"MEX","México")=="Mexico"
+    assert _english_name({"name_en":"New Mexico"},1,"USA","Nuevo México")=="New Mexico"
+    assert territory(tmp_path,35,-115)[0]=="Estados Unidos"
+    assert area_english_name(tmp_path,0,"USA","Estados Unidos")=="United States"
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(2160,2700)))
+            self.names=[]
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,name,**kw):
+            self.names.append(name)
+            return self.impl.text(xy,name,**kw)
+    for language,expected in (("es","ESTADOS UNIDOS"),("en","UNITED STATES")):
+        painter=Probe()
+        assert focus_label(painter,tmp_path,2160,2700,35,-115,1,_font,language=language)[2]
+        assert painter.names==[expected]

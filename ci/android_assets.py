@@ -167,10 +167,14 @@ def _ensure_cartography(data_dir,status=None):
                     raise ValueError('Archivo inesperado en el atlas: '+entry.filename)
                 output=dest/parts[0]/parts[1]
                 if output.is_file() and output.stat().st_size==entry.file_size and not (refresh_imagery and parts[0] in ('satellite_world','editorial_v1')):
-                    if output.name!='geonames_fast.sqlite3':
+                    if output.name=='geonames_fast.sqlite3':
+                        from android_editorial_labels import ready as labels_ready
+                        if labels_ready(dest): continue
+                    elif output.name=='epicenter_territory_v1.sqlite3':
+                        from android_territory import ready as territory_ready
+                        if territory_ready(dest): continue
+                    else:
                         continue
-                    from android_editorial_labels import ready as labels_ready
-                    if labels_ready(dest): continue
                 output.parent.mkdir(parents=True,exist_ok=True)
                 temporary=output.with_name(output.name+'.part')
                 try:
@@ -304,6 +308,8 @@ def _check_atlas(app,engine,Image):
     assert SIZE_VALUES[-4:]==('225%','250%','275%','300%')
     assert app.label_mode.text=='Mapa completo'
     assert tuple(app.label_mode.values)==('Mapa completo','Solo países')
+    assert app.map_language.text=='Español'
+    assert tuple(app.map_language.values)==('Español','English')
     for widget,expected in ((app.generate_button,(.55,.91,.61,1)),
                             (app.save_button,(.52,.79,1.0,1)),
                             (app.scale,(1.0,.86,.38,1))):
@@ -469,6 +475,42 @@ def _check_atlas(app,engine,Image):
         result=engine.generate(9.03566,-84.89859,resolution=(2160,2700),span_km=3500,
                                style='sentinel_2016',output=target,icon_percent=300,
                                countries_only=True)
+        with Image.open(result) as im:
+            im.load()
+            assert im.size==(2160,2700) and im.getpixel((1080,1350))==(255,0,0)
+    finally:
+        target.unlink(missing_ok=True)
+    # Verify bilingual tables are fully installed and both rendering modes
+    # use actual English source labels without altering their coordinates.
+    from android_editorial_labels import city_english_names
+    from android_territory import area_english_name
+    with sqlite3.connect(str(db)) as con:
+        assert con.execute("SELECT count(*) FROM editorial_english").fetchone()==con.execute("SELECT count(*) FROM editorial").fetchone()
+    cities_en=city_english_names(app.data_dir)
+    assert any(k[0]=='US' and k[1]=='Los Ángeles' and v=='Los Angeles' for k,v in cities_en.items())
+    assert area_english_name(app.data_dir,0,'USA','Estados Unidos')=='United States'
+    assert area_english_name(app.data_dir,0,'RUS','Rusia')=='Russia'
+    for lat,lon,span,required in ((9.03566,-84.89859,6000,{'COSTA RICA','PANAMA'}),
+                                  (34.05,-118.24,2800,{'UNITED STATES'}),
+                                  (53.719,158.079,2800,{'RUSSIA'})):
+        for only in (False,True):
+            canvas=Image.new('RGBA',(2160,2700))
+            probe=LabelProbe(canvas)
+            draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span,countries_only=only,language='en')
+            names={name for _,name in probe.boxes}
+            assert required<=names,(lat,lon,only,required-names)
+            if only:
+                ls,os=spans(lat,*canvas.size,span)
+                allowed={area_english_name(app.data_dir,0,code,name).upper() for _,name,code,_ in
+                         area_label_candidates(app.data_dir,lat,lon,ls,os,0)}
+                assert names<=allowed,(lat,lon,names-allowed)
+    layer=Image.new('RGBA',(2160,2700))
+    assert any(name=='Drake Passage' for name,_,_ in
+               render_marine_labels(ImageDraw.Draw(layer),app.data_dir,-58,-65,layer.size,2800,language='en'))
+    target=Path(app.user_data_dir)/'regression_english.png'
+    try:
+        result=engine.generate(34.05,-118.24,resolution=(2160,2700),span_km=2800,
+                               style='sentinel_2016',output=target,language='en')
         with Image.open(result) as im:
             im.load()
             assert im.size==(2160,2700) and im.getpixel((1080,1350))==(255,0,0)
@@ -703,6 +745,32 @@ def _check_report_coordinates():
         "        draw.text((x-text_w/2,y-text_h/2),text,font=font,fill=(215,236,247),stroke_width=stroke,stroke_fill=(28,48,64))",
         "        draw.text((x-text_w/2-b[0],y-text_h/2-b[1]),text,font=font,fill=(215,236,247),stroke_width=stroke,stroke_fill=(28,48,64))",
         "huella real del texto marino")
+    # Use the original English Natural Earth marine name on the same polygon.
+    # The Spanish code path remains unchanged.
+    body=replace(body,"def load_marine_areas(folder_str):",
+        "def load_marine_areas(folder_str,language='es'):","idioma de océanos")
+    body=replace(body,"            if not spanish:continue",
+        """            if language=='en':
+                original=rec.get('name_en') or rec.get('NAME_EN') or english
+                if spanish=='Paso Drake':
+                    spanish='Drake Passage'
+                elif spanish=='Golfo de California':
+                    spanish='Gulf of California'
+                elif original and str(original).strip() not in ('-99','None',''):
+                    spanish=original
+                else:
+                    spanish=next((en for en,es in TRANSLATIONS.items() if es.casefold()==str(spanish).casefold()),spanish)
+            if not spanish:continue""","nombres marítimos ingleses originales")
+    body=replace(body,
+        "def render_marine_labels(draw, data_dir, lat, lon, size, span_km, *, areas=None, reserved=None, epicenter_scale=1.0):",
+        "def render_marine_labels(draw, data_dir, lat, lon, size, span_km, *, areas=None, reserved=None, epicenter_scale=1.0, language='es'):",
+        "idioma del render marítimo")
+    body=replace(body,"areas=load_marine_areas(str(Path(data_dir)/'marine'))",
+        "areas=load_marine_areas(str(Path(data_dir)/'marine'),language)","cargar nombres marinos por idioma")
+    body=body.replace("('Paso Drake','Golfo de California')",
+                      "('Paso Drake','Golfo de California','Drake Passage','Gulf of California')")
+    body=replace(body,"if 'océano' in name.casefold() else name",
+        "if 'océano' in name.casefold() or 'ocean' in name.casefold() else name","mayúsculas océanos ingleses")
     marine.write_text(body,encoding='utf-8')
     assert matched>=1, 'City font loader changed; inspect font embedding'
 
@@ -811,7 +879,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.13','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.14','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

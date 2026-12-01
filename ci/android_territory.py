@@ -9,7 +9,7 @@ from functools import lru_cache
 import sqlite3
 
 FILE="epicenter_territory_v1.sqlite3"
-SCHEMA="natural_earth_admin0_admin1_full_polygon_v2"
+SCHEMA="natural_earth_admin0_admin1_full_polygon_v3_bilingual"
 ADMIN_URL="https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_1_states_provinces.zip"
 COUNTRY_URL="https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_0_countries.zip"
 
@@ -40,6 +40,42 @@ def _names(fields, level):
         name="Krai de Kamchatka"
     return code,name
 
+def _english_name(fields,level,code,spanish):
+    a={str(k).lower():v for k,v in fields.items()}
+    for key in ("name_en","name","name_long","admin","gn_name"):
+        v=a.get(key)
+        if v is not None and str(v).strip() not in ("","-99","None"):
+            english=str(v).strip()
+            break
+    else:
+        english=spanish
+    if level==0:
+        return {"USA":"United States","RUS":"Russia"}.get(code,english)
+    known={"Nuevo México":"New Mexico","Nueva York":"New York",
+           "Carolina del Norte":"North Carolina","Carolina del Sur":"South Carolina",
+           "Dakota del Norte":"North Dakota","Dakota del Sur":"South Dakota",
+           "Virginia Occidental":"West Virginia","Hawái":"Hawaii","Oregón":"Oregon",
+           "Krai de Kamchatka":"Kamchatka Krai","Magadán":"Magadan",
+           "Chukotka":"Chukotka","República de Sajá":"Sakha Republic",
+           "Krai de Jabárovsk":"Khabarovsk Krai","Krai de Primorie":"Primorsky Krai",
+           "Sajalín":"Sakhalin","Amur":"Amur"}
+    return known.get(_region_display(code,spanish),english)
+
+@lru_cache(maxsize=4)
+def _area_english_names(path,stamp):
+    with sqlite3.connect("file:"+path+"?mode=ro",uri=True) as con:
+        try:
+            return {(level,code,name):english for level,code,name,english in
+                    con.execute("SELECT level,code,name,english FROM area_english")}
+        except sqlite3.Error:
+            return {}
+
+def area_english_name(root,level,code,name):
+    path=_path(root)
+    if not path.is_file():
+        return name
+    return _area_english_names(str(path),path.stat().st_mtime_ns).get((level,code,name),name)
+
 def _polygons(g):
     if g.geom_type=="Polygon":
         if not g.is_empty and g.area>0:
@@ -53,9 +89,16 @@ def _insert(con,reader,level):
     from shapely import wkb
     count=0
     for sr in reader.iterShapeRecords():
-        code,name=_names(sr.record.as_dict(),level)
+        fields=sr.record.as_dict()
+        code,name=_names(fields,level)
         if not name or not code:
             continue
+        english=_english_name(fields,level,code,name)
+        con.execute("INSERT OR REPLACE INTO area_english VALUES (?,?,?,?)",(level,code,name,english))
+        if level==1:
+            label=_region_display(code,name)
+            if label:
+                con.execute("INSERT OR REPLACE INTO area_english VALUES (?,?,?,?)",(level,code,label,english))
         try:
             g=shape(sr.shape.__geo_interface__)
             if not g.is_valid:
@@ -76,6 +119,7 @@ def _insert(con,reader,level):
 def _init(con):
     con.execute("CREATE TABLE areas(level INTEGER,code TEXT,name TEXT,minx REAL,miny REAL,maxx REAL,maxy REAL,area REAL,wkb BLOB)")
     con.execute("CREATE INDEX bounds_lat ON areas(level,miny,maxy)")
+    con.execute("CREATE TABLE area_english(level INTEGER,code TEXT,name TEXT,english TEXT NOT NULL,PRIMARY KEY(level,code,name))")
     con.execute("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)")
     con.execute("INSERT INTO meta VALUES('schema',?)",(SCHEMA,))
 
@@ -254,7 +298,7 @@ def country_label_guard(root,w,h,lat,lon,span_km):
     return safe
 
 
-def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None):
+def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None,language="es"):
     """Country-only focus label, close to its own land and the epicenter.
 
     Use exact country polygons, shared text reservations, and a short
@@ -272,7 +316,7 @@ def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000
     gap=max(4,w*.007)
     max_water_gap=max(10,w*.022)
     cx,cy=w/2,h/2
-    line=country.upper()
+    line=(area_english_name(root,0,code,country) if language=="en" else country).upper()
     def intersects(a,b):
         return a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]
     for factor in (1,.85,.72,.60):

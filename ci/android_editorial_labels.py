@@ -42,7 +42,7 @@ SPECIAL_IDS={"Pisagua":"3875795","Tortel":"3869485","Puerto Edén":"3892075",
 # Country AQ is geographical, not a claim of sovereignty.
 VILLA=("9072762","Villa Las Estrellas",-62.20001,-58.96109,150,"AQ","","PPL")
 CAPITAL={"PPLC","PPLA"}
-SCHEMA="editorial_v4_regional_priority"
+SCHEMA="editorial_v5_bilingual_geonames"
 # Explicit editorial exceptions to the first-order-capital policy.
 # Values are original GeoNames names/aliases, not invented coordinates.
 EXTRA_CITIES={
@@ -142,13 +142,78 @@ def choose_manual(rows):
     assert len({r[0] for r in selected.values()})==len(selected)
     return selected
 
+def english_alternates(ids,lines):
+    """English names tied to exact GeoNames IDs; reject old/colloquial names."""
+    best={}
+    for line in lines:
+        fields=line.rstrip("\r\n").split("\t")
+        if len(fields)<8 or fields[1] not in ids or fields[2]!="en":
+            continue
+        name=fields[3].strip()
+        if not name or fields[6]=="1" or fields[7]=="1":
+            continue
+        key=(fields[4]=="1",fields[5]!="1")
+        old=best.get(fields[1])
+        if old is None or key>old[0]:
+            best[fields[1]]=(key,name)
+    return {gid:name for gid,(_,name) in best.items()}
+
+def download_english_alternates(ids):
+    """Build-time only; stream the official alternateNamesV2 archive."""
+    import tempfile,io,shutil
+    from zipfile import ZipFile
+    from urllib.request import Request,urlopen
+    from time import sleep
+    url="https://download.geonames.org/export/dump/alternateNamesV2.zip"
+    for attempt in range(3):
+        try:
+            with tempfile.TemporaryFile() as archive:
+                with urlopen(Request(url,headers={"User-Agent":"MapasSismicosAndroid/0.4"}),timeout=180) as source:
+                    shutil.copyfileobj(source,archive,1024*1024)
+                archive.seek(0)
+                with ZipFile(archive) as z, z.open("alternateNamesV2.txt") as raw:
+                    return english_alternates(ids,io.TextIOWrapper(raw,encoding="utf-8"))
+        except (OSError,ValueError) as exc:
+            if attempt==2: raise
+            sleep(2**attempt)
+
+ENGLISH_EDITORIAL={
+    ("US","Los Ángeles"):"Los Angeles",
+    ("RU","Petropávlovsk-Kamchatski"):"Petropavlovsk-Kamchatsky",
+    ("RU","Magadán"):"Magadan",("RU","Anádyr"):"Anadyr",
+    ("RU","Jabárovsk"):"Khabarovsk",("RU","Yuzhno-Sajalinsk"):"Yuzhno-Sakhalinsk",
+}
+def english_city(row,label,alternates):
+    if row[5] in {"CL","AQ"}:
+        return label
+    return ENGLISH_EDITORIAL.get((row[5],label)) or alternates.get(row[0]) or (
+        row[1] if len(row)<9 or all(ord(c)<768 or "LATIN" in unicodedata.name(c,"") for c in row[1])
+        else row[8] or row[1])
+
+@lru_cache(maxsize=4)
+def _city_english_names(path,stamp):
+    with sqlite3.connect("file:"+path+"?mode=ro",uri=True) as con:
+        try:
+            return {(country,name,lat,lon):english for country,name,lat,lon,english in
+                    con.execute("SELECT e.country,e.name,e.lat,e.lon,n.english FROM editorial e JOIN editorial_english n USING(geonameid)")}
+        except sqlite3.Error:
+            return {}
+
+def city_english_names(root):
+    path=_db(root)
+    if not path.is_file():
+        return {}
+    return _city_english_names(str(path),path.stat().st_mtime_ns)
+
 def build_editorial(con,folder):
     rows=list(original_rows(folder))
     if len(rows)<30000:
         raise ValueError("GeoNames original incompleto")
     chosen={}
+    source_rows={}
     def add(row,rank,label=None):
         chosen[row[0]]=(row[0],label or row[1],*row[2:8],rank)
+        source_rows[row[0]]=row
     # Outside Chile only first-order administrative capitals. Select one seat
     # per administrative division; national capitals are used when they are the
     # sole known capital for that division, not as extra secondary cities.
@@ -186,6 +251,11 @@ def build_editorial(con,folder):
         geonameid TEXT PRIMARY KEY,name TEXT NOT NULL,lat REAL NOT NULL,lon REAL NOT NULL,
         pop INTEGER NOT NULL,country TEXT,admin1 TEXT,feature TEXT,rank INTEGER NOT NULL)""")
     con.executemany("INSERT INTO editorial VALUES (?,?,?,?,?,?,?,?,?)",chosen.values())
+    english=download_english_alternates(set(chosen))
+    con.execute("CREATE TABLE editorial_english(geonameid TEXT PRIMARY KEY,english TEXT NOT NULL)")
+    con.executemany("INSERT INTO editorial_english VALUES (?,?)",
+                    ((gid,english_city(source_rows[gid],row[1],english)) for gid,row in chosen.items()))
+    print("GeoNames English alternate names:",len(english),"selected records:",len(chosen),flush=True)
     con.execute("CREATE INDEX editorial_lat_rank ON editorial(lat,rank)")
     con.execute("INSERT INTO meta VALUES ('editorial_schema',?)",(SCHEMA,))
     print("Catálogo editorial:",len(chosen),"capitales mundiales y selección manual:",len(MANUAL),"Chile + Tacna + Villa Las Estrellas",flush=True)
@@ -362,14 +432,17 @@ def area_font_ratio(name,area,view_area,span_km,anchors=()):
         return .013
     return .017
 
-def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0,countries_only=False):
+def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.0,countries_only=False,language="es"):
     """Stable city anchors, country-first hierarchy and bounded density.
 
     City dots always use true coordinates. Essential names try their normal
     alignment first, then smaller text and a short connected offset only if
     necessary. Optional names never move and may be omitted.
     """
-    from android_territory import focus_label,area_label_candidates,country_label_guard
+    from android_territory import focus_label,area_label_candidates,country_label_guard,area_english_name
+    if language not in ("es","en"):
+        raise ValueError("Idioma del mapa no admitido")
+    english_names=city_english_names(root) if language=="en" and not countries_only else {}
     ls,os=spans(lat,w,h,span_km)
     rows=[] if countries_only else display_rows(visible_rows(root,lat,lon,w,h,span_km),lat,lon,span_km)
     # Keep the exact epicenter center unobscured. A nearby city dot can
@@ -423,7 +496,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
 
     def render_points(points,priority):
         for row,x,y,r,dot,at_center in points:
-            name,_,_,pop,country,admin,feature,rank=row
+            original,clat,clon,pop,country,admin,feature,rank=row
+            name=english_names.get((country,original,clat,clon),original)
             fill=(255,242,207,255) if rank>=4 else (255,255,255,255)
             stroke=max(1,round(w/1150))
             normal=max(12,round(w*(.011 if rank>=4 or feature=="PPLC" else .010)))
@@ -489,11 +563,13 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     # choose a free position in their own polygon before country names.
     if not countries_only and (Path(root)/"marine").exists():
         from marine_labels import render_marine_labels
-        render_marine_labels(draw,root,lat,lon,(w,h),span_km,
-                             reserved=occupied,epicenter_scale=epicenter_scale)
+        marine_options={"reserved":occupied,"epicenter_scale":epicenter_scale}
+        if language=="en":
+            marine_options["language"]="en"
+        render_marine_labels(draw,root,lat,lon,(w,h),span_km,**marine_options)
     guard=country_label_guard(root,w,h,lat,lon,span_km)
     focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font,
-                                                     avoid=occupied,span_km=span_km,guard=guard)
+                                                     avoid=occupied,span_km=span_km,guard=guard,language=language)
     if focus_box is not None:
         occupied.append(focus_box)
     protected=[]
@@ -592,8 +668,9 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         if not is_focus and not show_country_area(name,code,anchors,span_km):
             continue
         ratio=area_font_ratio(name,area,ls*os,span_km,anchors)
-        if not place_area(name.upper(),anchors,ratio=ratio,code=code):
-            pending.append((area,name,code,anchors,ratio,is_focus))
+        label=area_english_name(root,0,code,name) if language=="en" else name
+        if not place_area(label.upper(),anchors,ratio=ratio,code=code):
+            pending.append((area,label,code,anchors,ratio,is_focus))
     # Smaller / focused countries have the least available space.
     for area,name,code,anchors,ratio,is_focus in sorted(pending,key=lambda q:(not q[5],q[0],q[2])):
         recover_country(name.upper(),code,anchors,ratio)
@@ -610,7 +687,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             continue
         if count>=budget and code!="MEX":
             continue
-        if place_area(name,anchors,True,code=code):
+        label=area_english_name(root,1,code,name) if language=="en" else name
+        if place_area(label,anchors,True,code=code):
             count+=1
     render_points(collect(secondary),False)
     return rendered
