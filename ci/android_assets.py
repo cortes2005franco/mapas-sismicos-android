@@ -516,6 +516,40 @@ def _check_atlas(app,engine,Image):
             assert im.size==(2160,2700) and im.getpixel((1080,1350))==(255,0,0)
     finally:
         target.unlink(missing_ok=True)
+    # User report: Dominican Republic / Puerto Rico, in both modes and
+    # languages. Explicit island city policy is also tested on real data.
+    from android_editorial_labels import display_rows
+    lat,lon=18.60650,-68.89560
+    for span in (900,1600,2200,2800,3500,6000,8500):
+        canvas=Image.new('RGBA',(2160,2700))
+        ls,os=spans(lat,*canvas.size,span)
+        candidates=area_label_candidates(app.data_dir,lat,lon,ls,os,0)
+        allowed={name.upper() for _,name,code,_ in candidates}
+        rows=display_rows(visible_rows(app.data_dir,lat,lon,*canvas.size,span),lat,lon,span)
+        assert not any(r[4] in ('HT','JM') for r in rows)
+        assert all(r[0]=='Santo Domingo' for r in rows if r[4]=='DO')
+        assert all(r[0]=='San Juan' for r in rows if r[4]=='PR')
+        if 'PUERTO RICO' in allowed:
+            assert any(r[4]=='PR' and r[0]=='San Juan' for r in rows)
+        for language in ('es','en'):
+            for only in (False,True):
+                probe=LabelProbe(canvas)
+                draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span,
+                            countries_only=only,language=language)
+                names={name for _,name in probe.boxes}
+                for _,name,code,anchors in candidates:
+                    if code not in ('DOM','PRI','HTI','JAM'):
+                        continue
+                    label=(area_english_name(app.data_dir,0,code,name) if language=='en' else name).upper()
+                    assert label in names,(span,language,only,label,names)
+                    b=next(b for b,n in probe.boxes if n==label)
+                    guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
+                    assert guard(code,b),(span,language,label,b)
+                if only:
+                    allowed_names={ (area_english_name(app.data_dir,0,code,name) if language=='en' else name).upper()
+                                    for _,name,code,_ in candidates}
+                    assert names<=allowed_names,(span,language,names-allowed_names)
+        print(f'MAPAS_CARIBE_REGRESION {span}',flush=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -879,7 +913,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.14','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.15','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

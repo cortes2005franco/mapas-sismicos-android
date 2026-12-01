@@ -538,14 +538,14 @@ def test_caribbean_overview_removes_secondary_island_capitals():
         ("Bogotá",4.71,-74.07,8000000,"CO","00","PPLC",3),
     ]
     assert {r[0] for r in display_rows(rows,14.56735,-61.56288,3500)}=={
-        "Caracas","Santo Domingo","Port of Spain","Bogotá"}
+        "San Juan","Caracas","Santo Domingo","Port of Spain","Bogotá"}
     assert "San Juan" in {r[0] for r in display_rows(rows,18.46,-66.1,900)}
+    assert show_country_area("Puerto Rico","PRI",((18.2,-66.5),),8500)
     assert show_country_area("San Cristóbal y Nieves","KNA",((17.3,-62.7),),6000)
     for name,code,anchor in (
         ("Islas Vírgenes de los Estados Unidos","USV",(18.3,-64.9)),
         ("Isla Serranilla","SER",(15.8,-79.8)),
-        ("Francia","FRA",(4.2,-53.1)),
-        ("Puerto Rico","PRI",(18.2,-66.5))):
+        ("Francia","FRA",(4.2,-53.1))):
         assert not show_country_area(name,code,(anchor,),6000)
         assert show_country_area(name,code,(anchor,),900)
 
@@ -878,3 +878,48 @@ def test_english_area_labels_do_not_change_geometry(tmp_path):
         painter=Probe()
         assert focus_label(painter,tmp_path,2160,2700,35,-115,1,_font,language=language)[2]
         assert painter.names==[expected]
+
+
+
+def test_requested_caribbean_city_filter_all_scales():
+    from android_editorial_labels import display_rows
+    rows=[(name,18,-70,100000,code,"01",feature,3) for name,code,feature in
+          (("Santo Domingo","DO","PPLC"),("La Romana","DO","PPLA"),
+           ("San Juan","PR","PPLC"),("Ponce","PR","PPLA"),
+           ("Port-au-Prince","HT","PPLC"),("Kingston","JM","PPLC"))]
+    for span in (250,900,1600,3500,6000,8500):
+        assert {r[0] for r in display_rows(rows,18,-69,span)}=={"Santo Domingo","San Juan"}
+
+
+def test_dominican_label_prefers_northeast_without_foreign_overlap(tmp_path):
+    from android_territory import _path,_init,country_label_guard
+    from android_editorial_labels import draw_labels,spans
+    from shapely.geometry import box
+    from shapely import wkb
+    from PIL import Image,ImageDraw
+    db=_path(tmp_path);db.parent.mkdir()
+    lat,lon=18.60650,-68.89560
+    with sqlite3.connect(db) as con:
+        _init(con)
+        for code,name,poly in (("DOM","República Dominicana",box(-71.7,18,-68.4,19.8)),
+                              ("HTI","Haití",box(-74.2,18,-71.7,19.8)),
+                              ("PRI","Puerto Rico",box(-67.3,17.95,-65.6,18.55))):
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                        (0,code,name,*poly.bounds,poly.area,wkb.dumps(poly)))
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(2160,2700)))
+            self.boxes={}
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,name,**kw):
+            self.boxes[name]=self.impl.textbbox(xy,name,font=kw["font"],stroke_width=kw.get("stroke_width",0))
+            return self.impl.text(xy,name,**kw)
+    p=Probe()
+    draw_labels(p,tmp_path,2160,2700,lat,lon,2800,countries_only=True)
+    assert {"REPÚBLICA DOMINICANA","HAITÍ","PUERTO RICO"}<=set(p.boxes)
+    b=p.boxes["REPÚBLICA DOMINICANA"]
+    ls,os=spans(lat,2160,2700,2800)
+    country_x=(.5+(-70.05-lon)/os)*2160
+    country_y=(.5-(18.9-lat)/ls)*2700
+    assert (b[0]+b[2])/2>=country_x-3 and (b[1]+b[3])/2<country_y+3,b
+    assert country_label_guard(tmp_path,2160,2700,lat,lon,2800)("DOM",b)
