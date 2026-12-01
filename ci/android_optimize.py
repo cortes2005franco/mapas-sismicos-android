@@ -117,7 +117,7 @@ def _editorial_engine(source):
     # reservations. Keep the old path only for the legacy renderer.
     source=replace_once(source,
         ' if (DATA/"marine").exists():\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
-        ' if (DATA/"marine").exists() and not _editorial_labels_enabled and not countries_only and language!='en':\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
+        ' if (DATA/"marine").exists() and not _editorial_labels_enabled and not countries_only and language!="en":\n  render_marine_labels(ImageDraw.Draw(im),DATA,lat,lon,(w,h),span_km)',
         "etiquetas marítimas con reservas compartidas")
     original_labels=(
         " if span_km>=SPAN_MIN:\n"
