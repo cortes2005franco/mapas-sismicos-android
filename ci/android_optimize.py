@@ -439,6 +439,87 @@ def apply(root):
         "                path=generate(lat,lon,resolution=res,span_km=span,style=style,output=target,\n"
         "                              notify=self._status,icon=marker,icon_percent=percent,countries_only=countries_only,language=language)",
         "generar PNG con el icono seleccionado")
+    # Clear visual hierarchy without changing any selection or callback.
+    # The resolution and style remain real widgets for _selected(), but
+    # single-option controls are no longer misleading interactive buttons.
+    source=replace_once(source,
+        "        label('Resolución PNG 4:5')\n",
+        "", "resolución fija sin selector visible")
+    source=replace_once(source,
+        "        body.add_widget(self.res)\n",
+        "", "mantener resolución 2K internamente")
+    source=replace_once(source,
+        "        label('Estilo de mapa')\n",
+        "", "estilo fijo sin selector visible")
+    source=replace_once(source,
+        "        body.add_widget(self.style)\n",
+        "", "mantener estilo satelital internamente")
+    source=replace_once(source,
+        "        heading('MAPAS SÍSMICOS',dp(25),dp(54))\n",
+        "        heading('MAPAS SÍSMICOS',dp(25),dp(44))\n"
+        "        label('PNG 2K · 4:5 · Atlas offline')\n"
+        "        heading('1. Ubicación',dp(18),dp(32))\n",
+        "cabecera y formato fijo")
+    source=replace_once(source,
+        "        label('Coordenadas o reporte completo del sismo')\n",
+        "        label('Latitud y longitud, o reporte completo')\n",
+        "campo de coordenadas claro")
+    source=replace_once(source,
+        "hint_text='Pega coordenadas o texto completo'",
+        "hint_text='Ej. 9,486 y -84,231'",
+        "ejemplo real de coordenadas")
+    source=replace_once(source,
+        "        label('Vista del mapa')\n",
+        "        label('Ejemplo: LAT 9.486 / LON -84.231')\n"
+        "        heading('2. Configura el mapa',dp(18),dp(32))\n"
+        "        label('Distancia del mapa (km)')\n",
+        "grupo distancia y opciones")
+    source=replace_once(source,
+        "        label('Icono del epicentro')\n",
+        "        label('Estilo del icono del epicentro')\n",
+        "selector de icono claro")
+    source=replace_once(source,
+        "        label('Tamaño del icono')\n",
+        "        label('Tamaño del epicentro (%)')\n",
+        "porcentaje explícito")
+    source=replace_once(source,
+        "        self.generate_button=button('Generar mapa PNG',self.generate)\n",
+        "        heading('3. Genera tu mapa',dp(18),dp(32))\n"
+        "        self.generate_button=button('GENERAR MAPA',self.generate)\n",
+        "acción principal")
+    source=replace_once(source,
+        "        self.gallery_button=button('Ver mis mapas generados',self.open_gallery)\n",
+        "", "mover galería a acciones de salida")
+    # Keep the existing blue button properties on the original save
+    # control; add a heading and change the wording, not the callback.
+    source=replace_once(source,
+        "        self.save_button=button('Guardar último PNG en Galería Android',self.save_gallery)\n",
+        "        heading('4. Guarda o comparte',dp(18),dp(32))\n"
+        "        self.save_button=button('DESCARGAR A GALERÍA',self.save_gallery)\n",
+        "descarga reconocible")
+    source=replace_once(source,
+        "        self.share_button=button('Compartir último PNG',self.share_last)\n",
+        "        self.share_button=button('Compartir mapa',self.share_last)\n"
+        "        self.gallery_button=button('Mis mapas guardados',self.open_gallery)\n",
+        "acciones secundarias claras")
+    source=replace_once(source,
+        "        def label(text):\n"
+        "            l=Label(text=text,font_size=dp(13),color=(.82,.9,.95,1),size_hint_y=None,height=dp(25))\n",
+        "        def label(text):\n"
+        "            l=Label(text=text,font_size=dp(14),color=(.82,.9,.95,1),size_hint_y=None,height=dp(24),halign='left',valign='middle')\n"
+        "            l.bind(size=lambda obj,val:setattr(obj,'text_size',(obj.width-dp(8),obj.height)))\n",
+        "etiquetas alineadas a la izquierda")
+    source=replace_once(source,
+        "        self._controls=[self.generate_button,self.gallery_button,self.save_button,self.share_button]\n",
+        "        for selector in (self.epicenter_icon,self.epicenter_size,self.label_mode,self.map_language):\n"
+        "            selector.background_normal=''\n"
+        "            selector.background_down=''\n"
+        "            selector.background_color=(.20,.32,.43,1)\n"
+        "            selector.color=(1,1,1,1)\n"
+        "        self.generate_button.bold=True\n"
+        "        self.save_button.bold=True\n"
+        "        self._controls=[self.generate_button,self.gallery_button,self.save_button,self.share_button]\n",
+        "diferenciar selectores de acciones")
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 3  # smoke, generate, deferred warm-up
     main.write_text(source, encoding="utf-8")

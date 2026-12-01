@@ -33,6 +33,24 @@ COMMA_PAIR = re.compile(
 )
 
 
+# A complete pair can use decimal commas, decimal points, integer
+# degrees, or mixed formats, with a clear separator. A final period is
+# punctuation, not a change of precision. Never infer hemisphere.
+PLAIN_PAIR=re.compile(
+    r"\s*("+NUMBER+r")\s*(?:[;|/]|\by\b|\band\b|,|\s+)\s*"
+    r"("+NUMBER+r")\s*\.?\s*",re.I)
+# In longer reports, require an explicit conjunction and two decimal
+# values, so a date, magnitude or depth is not treated as a coordinate.
+WORD_PAIR=re.compile(
+    r"(?<![\w.,\d+-])([+-]?\d{1,3}[.,]\d+)\s+(?:y|and)\s+"
+    r"([+-]?\d{1,3}[.,]\d+)(?![\w\d]|[.,]\d)",re.I)
+
+def _decimal_pair(first,second):
+    lat,lon=(float(value.replace(",",".")) for value in (first,second))
+    if not (-90<=lat<=90 and -180<=lon<=180):
+        raise ValueError("Latitud entre -90 y 90; longitud entre -180 y 180.")
+    return lat,lon
+
 def _normalize(text):
     if not isinstance(text, str):
         raise ValueError("Pega un texto con latitud y longitud.")
@@ -56,7 +74,12 @@ def extract_report_coordinates(text):
     text=_normalize(text).strip()
     if not text:
         raise ValueError("Pega coordenadas o un reporte que las contenga.")
-    # The original PC parser handles all clean formats exactly as before.
+    # Handle explicit decimal pairs before the old parser, including
+    # "9,486 y -84,231." from the user's actual report.
+    plain=PLAIN_PAIR.fullmatch(text)
+    if plain:
+        return _decimal_pair(*plain.groups())
+    # The original PC parser handles all other clean formats as before.
     try:
         return pc_coordinates(text)
     except ValueError:
@@ -85,13 +108,13 @@ def extract_report_coordinates(text):
         return pc_coordinates(" | ".join(direction))
 
     candidates=[]
-    for pattern in (SIGNED_PAIR, COMMA_PAIR):
+    for pattern in (SIGNED_PAIR, COMMA_PAIR, WORD_PAIR):
         for match in pattern.finditer(text):
             try:
-                candidate=pc_coordinates(f"{match.group(1)}; {match.group(2)}")
+                candidate=_decimal_pair(match.group(1),match.group(2))
             except ValueError:
                 continue
             candidates.append(candidate)
     if not candidates:
-        raise ValueError("No encontré una pareja de coordenadas clara. Usa LAT: -27.3 LON: -70.3.")
+        raise ValueError("No encontré dos coordenadas claras. Escribe latitud y longitud, por ejemplo: 9,486 y -84,231. También puedes usar LAT: -27.3 LON: -70.3.")
     return _single(candidates)

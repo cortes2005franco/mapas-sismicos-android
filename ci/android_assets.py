@@ -310,6 +310,11 @@ def _check_atlas(app,engine,Image):
     assert tuple(app.label_mode.values)==('Mapa completo','Solo países')
     assert app.map_language.text=='Español'
     assert tuple(app.map_language.values)==('Español','English')
+    assert app.res.text=='2160 × 2700' and app.res.parent is None and app.style.parent is None
+    assert app.generate_button.text=='GENERAR MAPA'
+    assert app.save_button.text=='DESCARGAR A GALERÍA'
+    assert app.share_button.text=='Compartir mapa'
+    assert app.gallery_button.text=='Mis mapas guardados'
     for widget,expected in ((app.generate_button,(.55,.91,.61,1)),
                             (app.save_button,(.52,.79,1.0,1)),
                             (app.scale,(1.0,.86,.38,1))):
@@ -643,6 +648,7 @@ def _check_report_coordinates():
     from mobile_coord_text import extract_report_coordinates
     report = "M 5.3, hora 2026/11/23 02:35:31 UTC. Lat: -17.75, Lon: -69.71, Prof 118 km"
     assert extract_report_coordinates(report) == (-17.75,-69.71)
+    assert extract_report_coordinates("9,486 y -84,231.") == (9.486,-84.231)
 """
     p.write_text(s,encoding='utf-8')
 
@@ -924,7 +930,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.16','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.17','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'
