@@ -508,9 +508,8 @@ def test_caribbean_overview_keeps_sovereign_names_but_omits_dependencies(tmp_pat
     probe=Probe()
     draw_labels(probe,tmp_path,w,h,9,-66,3500)
     assert probe.sizes["VENEZUELA"]>=36
-    for name in ("DOMINICA","SANTA LUCÍA","BARBADOS"):
-        assert name in probe.sizes and probe.sizes[name]<=18,probe.sizes
-    for name in ("FRANCIA","ANGUILA"):
+    assert "DOMINICA" in probe.sizes and probe.sizes["DOMINICA"]<=18,probe.sizes
+    for name in ("FRANCIA","ANGUILA","SANTA LUCÍA","BARBADOS"):
         assert name not in probe.sizes,probe.sizes
     # Same drawing code at a close scale keeps local geographic labels.
     from android_editorial_labels import show_country_area
@@ -923,3 +922,44 @@ def test_dominican_label_prefers_northeast_without_foreign_overlap(tmp_path):
     country_y=(.5-(18.9-lat)/ls)*2700
     assert (b[0]+b[2])/2>=country_x-3 and (b[1]+b[3])/2<country_y+3,b
     assert country_label_guard(tmp_path,2160,2700,lat,lon,2800)("DOM",b)
+
+
+
+def test_hidden_caribbean_labels_all_modes_and_scales(tmp_path,monkeypatch):
+    import android_territory as territory
+    from android_editorial_labels import draw_labels,hidden_area,show_country_area,area_font_ratio,display_rows
+    from PIL import Image,ImageDraw
+    excluded=[("VGB","Islas Vírgenes Británicas","British Virgin Islands"),
+              ("AIA","Anguila","Anguilla"),("MSR","Montserrat","Montserrat"),
+              ("ATG","Antigua y Barbuda","Antigua and Barbuda"),
+              ("VCT","San Vicente y las Granadinas","Saint Vincent and the Grenadines"),
+              ("LCA","Santa Lucía","Saint Lucia"),("BRB","Barbados","Barbados"),
+              ("CUW","Curazao","Curaçao"),("BJN","Bajo Nuevo","Bajo Nuevo Bank")]
+    for code,es,en in excluded:
+        assert hidden_area(es,code) and hidden_area(en,code)
+        for span in (250,900,1200,3500,6000,8500):
+            assert not show_country_area(es,code,((18,-66),),span)
+    assert not hidden_area("Isla Serranilla","SER")
+    assert area_font_ratio("Puerto Rico",.01,1000,8500)==.017
+    areas=[(1,es,code,((18,-66),)) for code,es,en in excluded]
+    monkeypatch.setattr(territory,"area_label_candidates",lambda *args:areas if args[-1]==0 else [])
+    monkeypatch.setattr(territory,"territory",lambda *args:("Anguila","","AIA"))
+    import android_editorial_labels as editorial
+    monkeypatch.setattr(editorial,"visible_rows",lambda *args:[])
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(2160,2700)))
+            self.names=[]
+        def __getattr__(self,k): return getattr(self.impl,k)
+        def text(self,xy,name,**kw):
+            self.names.append(name)
+            return self.impl.text(xy,name,**kw)
+    for only in (False,True):
+        for language in ("es","en"):
+            for span in (250,3500,8500):
+                p=Probe()
+                draw_labels(p,tmp_path,2160,2700,18,-66,span,countries_only=only,language=language)
+                assert p.names==[]
+    rows=[("Bridgetown",13,-59,1000,"BB","00","PPLC",3),
+          ("Castries",14,-61,1000,"LC","00","PPLC",3)]
+    assert display_rows(rows,14,-60,250)==[]

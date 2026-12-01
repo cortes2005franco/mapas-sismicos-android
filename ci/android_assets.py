@@ -518,7 +518,7 @@ def _check_atlas(app,engine,Image):
         target.unlink(missing_ok=True)
     # User report: Dominican Republic / Puerto Rico, in both modes and
     # languages. Explicit island city policy is also tested on real data.
-    from android_editorial_labels import display_rows
+    from android_editorial_labels import display_rows,hidden_area,island_capital
     lat,lon=18.60650,-68.89560
     for span in (900,1600,2200,2800,3500,6000,8500):
         canvas=Image.new('RGBA',(2160,2700))
@@ -537,6 +537,17 @@ def _check_atlas(app,engine,Image):
                 draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span,
                             countries_only=only,language=language)
                 names={name for _,name in probe.boxes}
+                for _,name,code,anchors in candidates:
+                    if hidden_area(name,code):
+                        hidden=(area_english_name(app.data_dir,0,code,name) if language=='en' else name).upper()
+                        assert hidden not in names,(span,language,only,hidden)
+                for row in rows:
+                    if not island_capital(row):
+                        continue
+                    x=(.5+((row[2]-lon+180)%360-180)/os)*canvas.width
+                    y=(.5-(row[1]-lat)/ls)*canvas.height
+                    if 12<=x<=canvas.width-12 and 12<=y<=canvas.height-12:
+                        assert (row[0] in names)==(not only),(span,language,only,row[0],names)
                 for _,name,code,anchors in candidates:
                     if code not in ('DOM','PRI','HTI','JAM'):
                         continue
@@ -913,7 +924,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.15','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.16','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

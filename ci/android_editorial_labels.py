@@ -354,7 +354,27 @@ def in_caribbean_label_zone(lat,lon):
 # / secondary city filtering to prevent Caribbean clutter.
 CARIBBEAN_SOVEREIGN_CODES=frozenset({"ATG","BHS","BRB","DMA","GRD","KNA","LCA","VCT"})
 
+# Explicit editorial exclusions, independent of zoom, language, mode
+# and epicenter. Only labels are suppressed; all original geometry remains.
+HIDDEN_AREA_CODES=frozenset({"VGB","AIA","MSR","ATG","VCT","LCA","BRB","CUW","BJN"})
+HIDDEN_AREA_NAMES=frozenset({
+    "islas virgenes britanicas","british virgin islands","virgin islands british",
+    "anguila","anguilla","montserrat","antigua y barbuda","antigua and barbuda",
+    "san vicente y las granadinas","saint vincent and the grenadines","st vincent and the grenadines",
+    "santa lucia","saint lucia","st lucia","barbados","curazao","curacao",
+    "bajo nuevo","bajo nuevo bank","bajo nuevo bank (petrel is.)","petrel islands"
+})
+HIDDEN_CITY_CODES=frozenset({"VG","AI","MS","AG","VC","LC","BB","CW"})
+def hidden_area(name,code):
+    key=norm(name).replace(".","").replace(",","")
+    return code in HIDDEN_AREA_CODES or key in HIDDEN_AREA_NAMES or key.startswith("bajo nuevo")
+
+def island_capital(row):
+    return (row[4],norm(row[0])) in {("DO","santo domingo"),("PR","san juan")}
+
 def show_country_area(name,code,anchors,span_km):
+    if hidden_area(name,code):
+        return False
     if code in CARIBBEAN_SOVEREIGN_CODES or code=="PRI" or norm(name)=="puerto rico":
         return True
     if span_km<=CARIBBEAN_DETAIL_MAX_KM or not anchors:
@@ -365,6 +385,8 @@ def show_country_area(name,code,anchors,span_km):
 
 def show_editorial_city(row,span_km):
     name,lat,lon,_,code,*_=row
+    if code in HIDDEN_CITY_CODES:
+        return False
     # Apply the requested island rules at every zoom and in both languages.
     if code=="DO":
         return norm(name)=="santo domingo"
@@ -429,6 +451,9 @@ def area_font_ratio(name,area,view_area,span_km,anchors=()):
     """Proportional typography without suppressing a country or moving a city."""
     fraction=area/max(view_area,1e-12)
     key=norm(name)
+    # Puerto Rico must retain standard country typography at wide scales.
+    if key=="puerto rico":
+        return .017
     # France in the Caribbean is a small overseas territory; metropolitan
     # France must retain normal country typography.
     caribbean_france=key=="francia" and any(9<=y<=20 and -65<=((x+180)%360-180)<=-59 for y,x in anchors)
@@ -487,7 +512,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             y=(.5-(row[1]-lat)/ls)*h
             r=max(2,round(w*(.0022 if row[-1]>=4 else .0018)))
             dot=(x-r-1,y-r-1,x+r+1,y+r+1)
-            if not (r+1<=x<=w-r-1 and r+1<=y<=h-r-1) or all_water:
+            if not (r+1<=x<=w-r-1 and r+1<=y<=h-r-1) or (all_water and not island_capital(row)):
                 continue
             priority=essential_label(row,lat,lon)
             if not land_at(x,y) and sea_mask is not None and not priority:
@@ -506,11 +531,13 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     def render_points(points,priority):
         for row,x,y,r,dot,at_center in points:
             original,clat,clon,pop,country,admin,feature,rank=row
-            name=english_names.get((country,original,clat,clon),original)
+            name=original if island_capital(row) else english_names.get((country,original,clat,clon),original)
             fill=(255,242,207,255) if rank>=4 else (255,255,255,255)
             stroke=max(1,round(w/1150))
             normal=max(12,round(w*(.011 if rank>=4 or feature=="PPLC" else .010)))
             sizes=(normal,max(11,round(w*.0095)),max(10,round(w*.008))) if priority else (normal,)
+            if island_capital(row):
+                sizes=(*sizes,max(9,round(w*.0065)))
             gap=max(4,round(w*.003))
             placed=None
             # First try exactly the same centered-above placement for all
@@ -531,7 +558,10 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                     font=_font(size)
                     tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
                     tw,th=tb[2]-tb[0],tb[3]-tb[1]
-                    for extra in (0,round(w*.008),round(w*.018),round(w*.032),round(w*.05)):
+                    extras=(0,round(w*.008),round(w*.018),round(w*.032),round(w*.05))
+                    if island_capital(row):
+                        extras=(*extras,round(w*.065),round(w*.085))
+                    for extra in extras:
                         distance=r+gap+extra
                         options=((x+distance,y-th/2),(x-distance-tw,y-th/2),
                                  (x-tw/2,y+distance),(x-tw/2,y-distance-th),
@@ -567,7 +597,11 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
 
     primary=[r for r in rows if essential_label(r,lat,lon)]
     secondary=[r for r in rows if not essential_label(r,lat,lon)]
-    render_points(collect(primary),True)
+    # Reserve the two named capitals before other cities, countries or
+    # maritime labels, rather than merely keeping them in the city query.
+    priority_islands=[r for r in primary if island_capital(r)]
+    render_points(collect(priority_islands),True)
+    render_points(collect([r for r in primary if not island_capital(r)]),True)
     # All text layers share the exact same reservations. Marine names
     # choose a free position in their own polygon before country names.
     if not countries_only and (Path(root)/"marine").exists():
@@ -580,7 +614,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     actual_country,actual_region,actual_code=territory(root,lat,lon)
     # Dominican Republic uses its own northeast coastal layout below, even
     # when the epicenter is in the sea or on the island.
-    if actual_code=="DOM":
+    if actual_code in {"DOM","PRI"} or hidden_area(actual_country,actual_code):
         focus_country,focus_region,focus_box=actual_country,actual_region,None
     else:
         focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font,
@@ -719,6 +753,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     central={"GTM","HND","SLV","NIC","CRI","PAN","BLZ"}
     pending=[]
     for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in {"DOM","PRI"},q[2] not in central,-area_font_ratio(q[1],q[0],ls*os,span_km,q[3]),-q[0],q[2])):
+        if hidden_area(name,code):
+            continue
         is_focus=bool(focus_country and norm(name)==norm(focus_country))
         if is_focus and focus_box is not None:
             continue
@@ -728,6 +764,11 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         label=area_english_name(root,0,code,name) if language=="en" else name
         if code=="DOM":
             if recover_country(label.upper(),code,anchors,ratio,northeast=True):
+                continue
+        if code=="PRI":
+            # Search coastal positions at each font size before shrinking
+            # just to fit inside this narrow island's outline.
+            if recover_country(label.upper(),code,anchors,.017):
                 continue
         if not place_area(label.upper(),anchors,ratio=ratio,code=code):
             if code=="PRI" and recover_country(label.upper(),code,anchors,ratio):
