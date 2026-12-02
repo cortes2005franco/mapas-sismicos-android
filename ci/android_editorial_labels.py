@@ -473,7 +473,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     alignment first, then smaller text and a short connected offset only if
     necessary. Optional names never move and may be omitted.
     """
-    from android_territory import focus_label,area_label_candidates,country_label_guard,area_english_name,territory,country_center_near
+    from android_territory import focus_label,area_label_candidates,country_label_guard,area_english_name,territory,country_center_near,compact_country_label
     if language not in ("es","en"):
         raise ValueError("Idioma del mapa no admitido")
     english_names=city_english_names(root) if language=="en" and not countries_only else {}
@@ -758,6 +758,11 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                               stroke_fill=(12,19,24,255))
                     occupied.append(b)
                     return True
+        b=compact_country_label(draw,code,name,w,h,guard,_font,pixels,occupied,
+                                initial=max(12,round(w*.008)))
+        if b:
+            occupied.append(b)
+            return True
         return False
 
     # Keep all visible sovereign country names. Preserve the normal layout
@@ -765,7 +770,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     areas=area_label_candidates(root,lat,lon,ls,os,0)
     central={"GTM","HND","SLV","NIC","CRI","PAN","BLZ"}
     pending=[]
-    for area,name,code,anchors in sorted(areas,key=lambda q:(q[2] not in {"DOM","PRI"},q[2] not in central,-area_font_ratio(q[1],q[0],ls*os,span_km,q[3]),-q[0],q[2])):
+    for area,name,code,anchors in sorted(areas,key=lambda q:(q[2]!=actual_code,q[2] not in {"DOM","PRI"},q[2] not in central,-area_font_ratio(q[1],q[0],ls*os,span_km,q[3]),-q[0],q[2])):
         if hidden_area(name,code):
             continue
         is_focus=bool(focus_country and norm(name)==norm(focus_country))
@@ -777,6 +782,9 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         label=area_english_name(root,0,code,name) if language=="en" else name
         if code=="DOM":
             if recover_country(label.upper(),code,anchors,ratio,northeast=True):
+                continue
+        if is_focus and focus_box is None and code not in {"DOM","PRI"}:
+            if recover_country(label.upper(),code,anchors,ratio):
                 continue
         if code=="PRI":
             # One bounded coastal search, not two identical searches.

@@ -331,6 +331,77 @@ def country_center_near(guard,code,bounds,w):
     return own<=limit and (own==0 or own<=foreign+1),own
 
 
+def compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,*,initial=16):
+    """Last resort for tiny territory / large rings. Center stays local.
+    Prefer own land and exact coast; if neighboring coast is closer, use
+    a short leader to a genuine own anchor. Never cover foreign land or
+    the exact epicenter, and never place a label out in the distant ocean.
+    """
+    import math
+    cx,cy=w/2,h/2
+    exact=max(3,w*.0035)
+    limit=max(10,w*.016)
+    gap=max(2,round(w*.0015))
+    # Keep the local search bounded even in highly fragmented archipelagos.
+    points=list(dict.fromkeys((round(x),round(y)) for x,y in anchors))[:26]
+    offsets=sorted(((dx,dy) for dx in range(-round(limit),round(limit)+1,gap)
+                             for dy in range(-round(limit),round(limit)+1,gap)
+                             if dx*dx+dy*dy<=limit*limit),key=lambda p:p[0]*p[0]+p[1]*p[1])
+    # Candidate centers are independent of font size; reuse the expensive
+    # exact geography result across all compact sizes.
+    candidates=[]
+    seen=set()
+    for x,y in points:
+        for dx,dy in offsets:
+            mx,my=x+dx,y+dy
+            if (mx,my) in seen or not (3<=mx<=w-3 and 3<=my<=h-3):
+                continue
+            seen.add((mx,my))
+            if math.hypot(mx-cx,my-cy)<=exact:
+                continue
+            candidates.append((mx,my,x,y))
+    candidates.sort(key=lambda p:(p[0]-p[2])**2+(p[1]-p[3])**2)
+    minimum=max(9,round(w*.0042))
+    # Try full strict placements first. A leader is used only when an
+    # exceptionally tiny polygon cannot have an unambiguous centered name.
+    for leader in (False,True):
+        for sz in dict.fromkeys((max(minimum,initial),max(minimum,round(initial*.8)),minimum)):
+            font=font_factory(sz)
+            stroke=1
+            tb=draw.textbbox((0,0),line,font=font,stroke_width=stroke)
+            tw,th=tb[2]-tb[0],tb[3]-tb[1]
+            for mx,my,x,y in candidates:
+                tx,ty=mx-tw/2,my-th/2
+                b=(tx-2,ty-2,tx+tw+2,ty+th+2)
+                if b[0]<3 or b[1]<3 or b[2]>w-3 or b[3]>h-3:
+                    continue
+                if math.hypot(max(b[0]-cx,0,cx-b[2]),max(b[1]-cy,0,cy-b[3]))<=exact:
+                    continue
+                if any(b[0]<q[2] and b[2]>q[0] and b[1]<q[3] and b[3]>q[1] for q in avoid):
+                    continue
+                if not guard(code,b):
+                    continue
+                near,dist=country_center_near(guard,code,b,w)
+                if dist>limit or (not near and not leader):
+                    continue
+                if not near:
+                    # A short, clear leader identifies the actual territory.
+                    end=(max(b[0],min(x,b[2])),max(b[1],min(y,b[3])))
+                    dx,dy=end[0]-x,end[1]-y
+                    d2=dx*dx+dy*dy
+                    u=max(0,min(1,((cx-x)*dx+(cy-y)*dy)/max(d2,1e-9)))
+                    if math.hypot(x+u*dx-cx,y+u*dy-cy)<=exact:
+                        continue
+                    rect=(min(x,end[0])-.5,min(y,end[1])-.5,max(x,end[0])+.5,max(y,end[1])+.5)
+                    if not guard(code,rect) or any(rect[0]<q[2] and rect[2]>q[0] and rect[1]<q[3] and rect[3]>q[1] for q in avoid):
+                        continue
+                    draw.line((x,y,*end),fill=(255,246,225,255),width=1)
+                draw.text((tx-tb[0],ty-tb[1]),line,font=font,
+                          fill=(255,246,225,255),stroke_width=stroke,stroke_fill=(12,19,24,255))
+                return b
+    return None
+
+
 def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None,language="es"):
     """Country-only focus label, close to its own land and the epicenter.
 
@@ -397,9 +468,19 @@ def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000
             draw.text((tx-tb[0],ty-tb[1]),line,font=font,
                       fill=(255,255,255,255),stroke_width=stroke,stroke_fill=(10,18,25,255))
             return country,region,bounds
-    # The general country placement can still label a true visible interior
-    # point. Never invent a distant position just to force the focus text.
-    return country,region,None
+    # A large marker may occupy the whole country. Permit compact type
+    # over its rings, but never over the exact center. Use real land anchors
+    # instead of pushing the name out into the ocean.
+    from android_editorial_labels import spans
+    ls,os=spans(lat,w,h,span_km)
+    anchors=[(cx,cy)]
+    for _,_,c,points in area_label_candidates(root,lat,lon,ls,os,0):
+        if c==code:
+            anchors.extend(((.5+(x-lon)/os)*w,(.5-(y-lat)/ls)*h) for y,x in points)
+            break
+    bounds=compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,
+                                 initial=max(12,round(w*.010)))
+    return country,region,bounds
 
 
 @lru_cache(maxsize=4)
