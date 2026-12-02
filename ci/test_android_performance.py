@@ -754,6 +754,9 @@ def test_costa_rica_country_survives_large_epicenter(tmp_path):
         b=probe.boxes["COSTA RICA"]
         assert guard("CRI",b)
         assert not (b[0]<=w/2<=b[2] and b[1]<=h/2<=b[3])
+        from android_territory import country_center_near
+        assert country_center_near(guard,"CRI",b,w)[0],(span,b)
+
 
 
 

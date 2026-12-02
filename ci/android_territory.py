@@ -365,7 +365,15 @@ def compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,*,
     # Try full strict placements first. A leader is used only when an
     # exceptionally tiny polygon cannot have an unambiguous centered name.
     for leader in (False,True):
-        for sz in dict.fromkeys((max(minimum,initial),max(minimum,round(initial*.8)),minimum)):
+        # At overview scales a tiny polygon can be entirely inside the
+        # exact epicenter exclusion disk. In that exceptional case no
+        # leader can safely reach it. Try two additional compact sizes,
+        # only after the normal legible sizes have failed, rather than
+        # moving the label away or crossing a foreign boundary.
+        sizes=(max(minimum,initial),max(minimum,round(initial*.8)),minimum)
+        if not leader:
+            sizes=(*sizes,max(8,round(w*.0037)),max(7,round(w*.0032)))
+        for sz in dict.fromkeys(sizes):
             font=font_factory(sz)
             stroke=1
             tb=draw.textbbox((0,0),line,font=font,stroke_width=stroke)
