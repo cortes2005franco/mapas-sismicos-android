@@ -566,6 +566,35 @@ def _check_atlas(app,engine,Image):
                                     for _,name,code,_ in candidates}
                     assert names<=allowed_names,(span,language,names-allowed_names)
         print(f'MAPAS_CARIBE_REGRESION {span}',flush=True)
+    # Reproduce the latest screenshot at the exact coordinates and 150%.
+    # Check label CENTER distance (not only the bounding rectangle).
+    from android_territory import country_center_near
+    lat,lon=9.486,-84.231
+    for span in (3500,6000,8500):
+        for only in (False,True):
+            canvas=Image.new('RGBA',(2160,2700))
+            probe=LabelProbe(canvas)
+            started=perf_counter()
+            draw_labels(probe,app.data_dir,*canvas.size,lat,lon,span,
+                        epicenter_scale=1.5,countries_only=only)
+            b=next(b for b,name in probe.boxes if name=='COSTA RICA')
+            guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
+            near,distance=country_center_near(guard,'CRI',b,canvas.width)
+            assert near and guard('CRI',b),(span,only,b,distance)
+            print(f'MAPAS_COSTA_RICA_CENTRO span={span} solo={only} distancia_px={distance:.2f} etiquetas_seg={perf_counter()-started:.3f}',flush=True)
+    # Measure complete, distinct 2K PNG generations, not cached repeats.
+    for span in (3500,6000,8500):
+        target=Path(app.user_data_dir)/f'regression_costa_rica_{span}.png'
+        started=perf_counter()
+        try:
+            result=engine.generate(9.486,-84.231,resolution=(2160,2700),span_km=span,
+                                   style='sentinel_2016',output=target,icon='alternate',icon_percent=150)
+            with Image.open(result) as im:
+                im.load()
+                assert im.size==(2160,2700)
+            print(f'MAPAS_COSTA_RICA_PNG span={span} segundos={perf_counter()-started:.3f}',flush=True)
+        finally:
+            target.unlink(missing_ok=True)
     # Actual screenshot coordinate, long view, exact 2K. Measure rather than
     # assert a hardware-independent speed guarantee.
     target=Path(app.user_data_dir)/'regression_chile_central.png'
@@ -930,7 +959,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.17','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.18','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

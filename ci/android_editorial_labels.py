@@ -473,7 +473,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     alignment first, then smaller text and a short connected offset only if
     necessary. Optional names never move and may be omitted.
     """
-    from android_territory import focus_label,area_label_candidates,country_label_guard,area_english_name,territory
+    from android_territory import focus_label,area_label_candidates,country_label_guard,area_english_name,territory,country_center_near
     if language not in ("es","en"):
         raise ValueError("Idioma del mapa no admitido")
     english_names=city_english_names(root) if language=="en" and not countries_only else {}
@@ -663,6 +663,12 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         coast_gap=max(10,w*.022)
         pixels=[((.5+(clon-lon)/os)*w,(.5-(clat-lat)/ls)*h)
                 for clat,clon in anchors]
+        # Distinct candidates only: nearby sample points can be identical
+        # at overview scales. Keep a representative and geographic extremes.
+        unique={}
+        for x,y in pixels:
+            unique.setdefault((round(x/3),round(y/3)),(x,y))
+        pixels=list(unique.values())
         # The main red disk may underlie the label, exactly as for
         # essential city names. Never obscure its exact center.
         # For the Dominican Republic, place the name northeast of its own
@@ -677,9 +683,12 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                 tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
                 tw,th=tb[2]-tb[0],tb[3]-tb[1]
                 best=None
-                for x,y in pixels:
-                    for dx in (0,tw*.2,tw*.4,tw*.6,w*.025):
-                        for dy in (th*.6,th,th*1.5,w*.015,w*.025,w*.04):
+                # Northeast search is limited to the nearest real north/
+                # east anchors rather than thousands of repeated candidates.
+                northeast_pixels=sorted(pixels,key=lambda p:(p[1]-p[0]))[:8]
+                for x,y in northeast_pixels:
+                    for dx in (0,tw*.2,tw*.4,w*.015):
+                        for dy in (th*.6,th,w*.012,w*.022):
                             tx=x+dx-tw/2
                             ty=y-dy-th/2
                             b=(tx-3,ty-3,tx+tw+3,ty+th+3)
@@ -687,14 +696,13 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                                 continue
                             if not fits(b) or circle_hits(b,exact_center) or not guard(code,b):
                                 continue
+                            # Same strict center rule as every other country.
+                            mx,my=tx+tw/2,ty+th/2
+                            near,dist=country_center_near(guard,code,b,w)
+                            if not near:
+                                continue
                             own,foreign=guard.proximity(code,b,coast_gap)
                             if own>coast_gap or (own>0 and foreign+1<own):
-                                continue
-                            # Check the CENTER too: a long label must not
-                            # touch the right land only with its far edge.
-                            mx,my=tx+tw/2,ty+th/2
-                            dist,other=guard.proximity(code,(mx-1,my-1,mx+1,my+1),max(coast_gap,tw*.6))
-                            if dist>max(coast_gap,tw*.35) or other+1<dist:
                                 continue
                             score=(circle_hits(b,outer),dist,abs(mx-east)+abs(my-top))
                             if best is None or score<best[0]:
@@ -714,7 +722,9 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             tw,th=tb[2]-tb[0],tb[3]-tb[1]
             # Try the actual country anchors first, then local offsets.
             # Search both water and land, but reject foreign territory.
-            for step in (0,w*.006,w*.012,w*.022,w*.035,w*.055,w*.08):
+            # No long-range ocean search; the center must stay close to
+            # actual territory. Search more sizes instead of farther away.
+            for step in (0,w*.006,w*.012,w*.018,w*.026):
                 best=None
                 for x,y in pixels:
                     offsets=((0,0),) if step==0 else (
@@ -728,10 +738,13 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                             continue
                         if not guard(code,b):
                             continue
+                        near,dist=country_center_near(guard,code,b,w)
+                        if not near:
+                            continue
                         own,foreign=guard.proximity(code,b,coast_gap)
                         if own>coast_gap or (own>0 and foreign+1<own):
                             continue
-                        score=(own>0,circle_hits(b,core),own,abs(dx)+abs(dy))
+                        score=(dist>0,circle_hits(b,core),dist,abs(dx)+abs(dy))
                         if best is None or score<best[0]:
                             best=(score,tx,ty,b)
                         if score[:3]==(False,False,0):
@@ -766,13 +779,10 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             if recover_country(label.upper(),code,anchors,ratio,northeast=True):
                 continue
         if code=="PRI":
-            # Search coastal positions at each font size before shrinking
-            # just to fit inside this narrow island's outline.
+            # One bounded coastal search, not two identical searches.
             if recover_country(label.upper(),code,anchors,.017):
                 continue
         if not place_area(label.upper(),anchors,ratio=ratio,code=code):
-            if code=="PRI" and recover_country(label.upper(),code,anchors,ratio):
-                continue
             pending.append((area,label,code,anchors,ratio,is_focus))
     # Smaller / focused countries have the least available space.
     for area,name,code,anchors,ratio,is_focus in sorted(pending,key=lambda q:(not q[5],q[0],q[2])):

@@ -239,7 +239,33 @@ def country_label_guard(root,w,h,lat,lon,span_km):
             metadata.extend((rid,code,x0+shift,y0,x1+shift,y1,shift)
                             for rid,code,x0,y0,x1,y1 in rows)
     cache={}
+    prepared={}
     projected={}
+    # Index projected bounding boxes into coarse cells. All final checks
+    # still use the exact original polygons; no geographic simplification.
+    from math import floor
+    from shapely.prepared import prep
+    px=w/os
+    py=h/ls
+    cell=max(32,w/16)
+    buckets={}
+    screen=[]
+    def cells(left,top,right,bottom):
+        for iy in range(max(-2,floor(top/cell)),min(floor(h/cell)+2,floor(bottom/cell))+1):
+            for ix in range(max(-2,floor(left/cell)),min(floor(w/cell)+2,floor(right/cell))+1):
+                yield ix,iy
+    for i,(rid,code,a,b,c,d,shift) in enumerate(metadata):
+        left,right=(a-west)*px,(c-west)*px
+        top,bottom=(lat+ls/2-d)*py,(lat+ls/2-b)*py
+        screen.append((left,top,right,bottom))
+        for key in cells(left,top,right,bottom):
+            buckets.setdefault(key,[]).append(i)
+    def nearby(bounds,margin=0):
+        x0,y0,x1,y1=bounds
+        ids=set()
+        for key in cells(x0-margin,y0-margin,x1+margin,y1+margin):
+            ids.update(buckets.get(key,()))
+        return ids
     def geometry(rid):
         if rid not in cache:
             with closing(sqlite3.connect("file:"+str(path)+"?mode=ro",uri=True)) as con:
@@ -255,14 +281,17 @@ def country_label_guard(root,w,h,lat,lon,span_km):
         if bottom< -90 or top>90:
             return False
         rects={}
-        for rid,other,a,b,c,d,shift in metadata:
+        for i in nearby(bounds):
+            rid,other,a,b,c,d,shift=metadata[i]
             if other==code or c<=left or a>=right or d<=bottom or b>=top:
                 continue
             if shift not in rects:
                 rects[shift]=box(left-shift,bottom,right-shift,top)
             # Use exact polygon intersection, not a sample of the center.
             # Reject boundary contact too, to leave a clean border margin.
-            if geometry(rid).intersects(rects[shift]):
+            if rid not in prepared:
+                prepared[rid]=prep(geometry(rid))
+            if prepared[rid].intersects(rects[shift]):
                 return False
         return True
     def proximity(code,bounds,limit):
@@ -271,16 +300,12 @@ def country_label_guard(root,w,h,lat,lon,span_km):
         arbitrary empty ocean rectangle."""
         from shapely.affinity import affine_transform
         x0,y0,x1,y1=bounds
-        px=w/os
-        py=h/ls
         own=foreign=float("inf")
         rect=box(*bounds)
-        for rid,other,a,b,c,d,shift in metadata:
+        for i in nearby(bounds,limit):
+            rid,other,a,b,c,d,shift=metadata[i]
             # Cheap projected bounding box rejection before reading WKB.
-            left=(a-west)*px
-            right=(c-west)*px
-            top=(lat+ls/2-d)*py
-            bottom=(lat+ls/2-b)*py
+            left,top,right,bottom=screen[i]
             lower=((max(left-x1,x0-right,0))**2+(max(top-y1,y0-bottom,0))**2)**.5
             if lower>min(limit,own if other==code else foreign):
                 continue
@@ -296,6 +321,14 @@ def country_label_guard(root,w,h,lat,lon,span_km):
         return own,foreign
     safe.proximity=proximity
     return safe
+
+def country_center_near(guard,code,bounds,w):
+    """Validate the label CENTER, not only an edge near a distant coast."""
+    x0,y0,x1,y1=bounds
+    x,y=(x0+x1)/2,(y0+y1)/2
+    limit=max(10,w*.016)
+    own,foreign=guard.proximity(code,(x-.5,y-.5,x+.5,y+.5),limit)
+    return own<=limit and (own==0 or own<=foreign+1),own
 
 
 def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None,language="es"):
@@ -349,12 +382,14 @@ def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000
                                 max(bounds[1]-cy,0,cy-bounds[3]))
                 if edge<=core or not guard(code,bounds):
                     continue
+                near,center_distance=country_center_near(guard,code,bounds,w)
+                if not near:
+                    continue
                 own,foreign=guard.proximity(code,bounds,max_water_gap)
                 if own>max_water_gap or (own>0 and foreign+1<own):
                     continue
-                # Prefer own land, then outside the rings, then short offsets.
-                # A coastal placement is allowed only very near its own coast.
-                score=(own>0,edge<radius,own+edge*.2,k)
+                # Prefer a label center over its own land or very near it.
+                score=(center_distance>0,edge<radius,center_distance+edge*.2,k)
                 if best is None or score<best[0]:
                     best=(score,tx,ty,bounds)
         if best:

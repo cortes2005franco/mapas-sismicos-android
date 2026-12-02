@@ -963,3 +963,29 @@ def test_hidden_caribbean_labels_all_modes_and_scales(tmp_path,monkeypatch):
     rows=[("Bridgetown",13,-59,1000,"BB","00","PPLC",3),
           ("Castries",14,-61,1000,"LC","00","PPLC",3)]
     assert display_rows(rows,14,-60,250)==[]
+
+
+
+def test_country_label_center_rejects_far_ocean_even_if_edge_touches(tmp_path):
+    from android_territory import _path,_init,country_label_guard,country_center_near
+    from android_editorial_labels import spans
+    from shapely.geometry import box
+    from shapely import wkb
+    db=_path(tmp_path);db.parent.mkdir()
+    lat,lon=9.486,-84.231
+    w,h=2160,2700
+    span=6000
+    ls,os=spans(lat,w,h,span)
+    with sqlite3.connect(db) as con:
+        _init(con)
+        poly=box(lon-.1,lat-.5,lon+.5,lat+.5)
+        con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                    (0,"CRI","Costa Rica",*poly.bounds,poly.area,wkb.dumps(poly)))
+    guard=country_label_guard(tmp_path,w,h,lat,lon,span)
+    coast=w/2-.1*w/os
+    far=(coast-200,h/2-10,coast,h/2+10)
+    assert guard("CRI",far)
+    assert guard.proximity("CRI",far,w*.022)[0]<1
+    assert not country_center_near(guard,"CRI",far,w)[0]
+    close=(coast-35,h/2-10,coast+5,h/2+10)
+    assert country_center_near(guard,"CRI",close,w)[0]

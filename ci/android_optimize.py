@@ -520,6 +520,50 @@ def apply(root):
         "        self.save_button.bold=True\n"
         "        self._controls=[self.generate_button,self.gallery_button,self.save_button,self.share_button]\n",
         "diferenciar selectores de acciones")
+    # Android resumes the same activity after Home/recents. Explicitly
+    # restore the scroll viewport and request a redraw on the UI thread.
+    source=replace_once(source,
+        "from kivy.uix.scrollview import ScrollView\n",
+        "from kivy.uix.scrollview import ScrollView\nfrom kivy.effects.scroll import ScrollEffect\n",
+        "desplazamiento sin sobrepasar el contenido")
+    source=replace_once(source,
+        "        scroll=ScrollView(size_hint=(1,1),do_scroll_x=False)\n",
+        "        scroll=ScrollView(size_hint=(1,1),do_scroll_x=False,effect_cls=ScrollEffect)\n"
+        "        self.form_scroll=scroll\n",
+        "guardar referencia de la pantalla principal")
+    source=replace_once(source,
+        "        body.bind(minimum_height=body.setter('height'))\n",
+        "        body.bind(minimum_height=body.setter('height'))\n"
+        "        self.form_body=body\n",
+        "referencia del contenido")
+    source=replace_once(source,
+        "    def on_start(self):\n",
+        """    def _restore_form(self,dt=0):
+        if not getattr(self,'form_scroll',None):
+            return
+        scroll=self.form_scroll
+        self.coords.focus=False
+        for effect in (scroll.effect_x,scroll.effect_y):
+            if effect is not None:
+                effect.velocity=0
+        self.form_body.height=max(self.form_body.minimum_height,1)
+        self.form_body.do_layout()
+        scroll.scroll_x=0
+        scroll.scroll_y=1
+        self.form_body.canvas.ask_update()
+        scroll.canvas.ask_update()
+        self.container.canvas.ask_update()
+
+    def on_pause(self):
+        self.coords.focus=False
+        return True
+
+    def on_resume(self):
+        Clock.schedule_once(self._restore_form,0)
+        Clock.schedule_once(self._restore_form,.25)
+
+    def on_start(self):
+""","restaurar interfaz al regresar a Android")
     # Ensure main work isn't done before the UI has appeared.
     assert source.count("self._prepare_engine()") == 3  # smoke, generate, deferred warm-up
     main.write_text(source, encoding="utf-8")
