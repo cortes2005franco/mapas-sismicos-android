@@ -362,12 +362,21 @@ HIDDEN_AREA_NAMES=frozenset({
     "anguila","anguilla","montserrat","antigua y barbuda","antigua and barbuda",
     "san vicente y las granadinas","saint vincent and the grenadines","st vincent and the grenadines",
     "santa lucia","saint lucia","st lucia","barbados","curazao","curacao",
-    "bajo nuevo","bajo nuevo bank","bajo nuevo bank (petrel is.)","petrel islands"
+    "bajo nuevo","bajo nuevo bank","bajo nuevo bank (petrel is.)","petrel islands",
+    "base naval de la bahia de guantanamo","base naval de guantanamo",
+    "guantanamo bay naval base","guantanamo naval base","us naval base guantanamo bay",
+    "islas ultramarinas de estados unidos","islas ultramarinas de los estados unidos",
+    "united states minor outlying islands","us minor outlying islands",
+    "united states outlying islands","us outlying islands"
 })
 HIDDEN_CITY_CODES=frozenset({"VG","AI","MS","AG","VC","LC","BB","CW"})
 def hidden_area(name,code):
     key=norm(name).replace(".","").replace(",","")
-    return code in HIDDEN_AREA_CODES or key in HIDDEN_AREA_NAMES or key.startswith("bajo nuevo")
+    return (code in HIDDEN_AREA_CODES or code=="UMI" or key in HIDDEN_AREA_NAMES
+            or key.startswith("bajo nuevo")
+            or ("guantanamo" in key and ("naval" in key or "base" in key))
+            or ("outlying islands" in key and ("united states" in key or key.startswith("us ")))
+            or ("islas ultramarinas" in key and "estados unidos" in key))
 
 def island_capital(row):
     return (row[4],norm(row[0])) in {("DO","santo domingo"),("PR","san juan")}
@@ -385,7 +394,9 @@ def show_country_area(name,code,anchors,span_km):
 
 def show_editorial_city(row,span_km):
     name,lat,lon,_,code,*_=row
-    if code in HIDDEN_CITY_CODES:
+    if code in HIDDEN_CITY_CODES or (code=="HN" and norm(name)=="tegucigalpa"):
+        return False
+    if hidden_area(name,""):
         return False
     # Apply the requested island rules at every zoom and in both languages.
     if code=="DO":
@@ -452,7 +463,7 @@ def area_font_ratio(name,area,view_area,span_km,anchors=()):
     fraction=area/max(view_area,1e-12)
     key=norm(name)
     # Puerto Rico must retain standard country typography at wide scales.
-    if key=="puerto rico":
+    if key in {"puerto rico","republica dominicana","dominican republic"}:
         return .017
     # France in the Caribbean is a small overseas territory; metropolitan
     # France must retain normal country typography.
@@ -505,6 +516,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     # Render essential cities BEFORE area names: the country/region block
     # must adapt to real city positions, not erase them.
     rendered=[]
+    country_font_sizes={}
     def collect(candidates):
         result=[]
         for row in candidates:
@@ -538,6 +550,9 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             sizes=(normal,max(11,round(w*.0095)),max(10,round(w*.008))) if priority else (normal,)
             if island_capital(row):
                 sizes=(*sizes,max(9,round(w*.0065)))
+            if country=="DO" and "DOM" in country_font_sizes:
+                cap=max(5,country_font_sizes["DOM"]-max(2,round(w*.0014)))
+                sizes=tuple(min(size,cap) for size in sizes)
             gap=max(4,round(w*.003))
             placed=None
             # First try exactly the same centered-above placement for all
@@ -599,7 +614,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     secondary=[r for r in rows if not essential_label(r,lat,lon)]
     # Reserve the two named capitals before other cities, countries or
     # maritime labels, rather than merely keeping them in the city query.
-    priority_islands=[r for r in primary if island_capital(r)]
+    deferred_dom=collect([r for r in primary if r[4]=="DO" and island_capital(r)])
+    priority_islands=[r for r in primary if island_capital(r) and r[4]!="DO"]
     render_points(collect(priority_islands),True)
     render_points(collect([r for r in primary if not island_capital(r)]),True)
     # All text layers share the exact same reservations. Marine names
@@ -614,7 +630,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     actual_country,actual_region,actual_code=territory(root,lat,lon)
     # Dominican Republic uses its own northeast coastal layout below, even
     # when the epicenter is in the sea or on the island.
-    if actual_code in {"DOM","PRI"} or hidden_area(actual_country,actual_code):
+    if actual_code in {"DOM","PRI"} or (actual_code=="CRI" and span_km>=6000) or hidden_area(actual_country,actual_code):
         focus_country,focus_region,focus_box=actual_country,actual_region,None
     else:
         focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font,
@@ -647,6 +663,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                           fill=(241,228,193,255) if regional else (255,246,225,255),
                           stroke_width=stroke,stroke_fill=(12,19,24,255))
                 occupied.append(b)
+                if not regional and code is not None:
+                    country_font_sizes[code]=size
                 return True
         return False
     def recover_country(name,code,anchors,ratio,*,northeast=False):
@@ -713,6 +731,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                               fill=(255,246,225,255),stroke_width=stroke,
                               stroke_fill=(12,19,24,255))
                     occupied.append(b)
+                    country_font_sizes[code]=font.size
                     return True
         # General fallback uses compact labels and coast-adjacent anchors.
         for size in dict.fromkeys((initial,round(initial*.83),round(initial*.68),
@@ -757,9 +776,11 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                               fill=(255,246,225,255),stroke_width=stroke,
                               stroke_fill=(12,19,24,255))
                     occupied.append(b)
+                    country_font_sizes[code]=font.size
                     return True
         b=compact_country_label(draw,code,name,w,h,guard,_font,pixels,occupied,
-                                initial=max(12,round(w*.008)))
+                                initial=max(12,round(w*.008)),
+                                on_size=lambda size:country_font_sizes.__setitem__(code,size))
         if b:
             occupied.append(b)
             return True
@@ -780,6 +801,19 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             continue
         ratio=area_font_ratio(name,area,ls*os,span_km,anchors)
         label=area_english_name(root,0,code,name) if language=="en" else name
+        if code=="CRI" and span_km>=6000:
+            # Prefer northwest of a mainland epicenter. The candidate
+            # anchors are from the largest visible polygon, not Cocos.
+            pixels=[((.5+(x-lon)/os)*w,(.5-(y-lat)/ls)*h) for y,x in anchors]
+            if any(math.hypot(x-w/2,y-h/2)<=w*.12 for x,y in pixels):
+                b=compact_country_label(draw,code,label.upper(),w,h,guard,_font,pixels,occupied,
+                                        initial=max(12,round(w*.013)),northwest=True)
+                if not b:
+                    b=compact_country_label(draw,code,label.upper(),w,h,guard,_font,pixels,occupied,
+                                            initial=max(12,round(w*.013)))
+                if b:
+                    occupied.append(b)
+                    continue
         if code=="DOM":
             if recover_country(label.upper(),code,anchors,ratio,northeast=True):
                 continue
@@ -797,6 +831,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         recover_country(name.upper(),code,anchors,ratio)
     if countries_only:
         return rendered
+    render_points(deferred_dom,True)
     # State names in the US; three requested Mexican states; selected
     # Russian Far East divisions. Separate budget, not at the expense of
     # the explicitly requested city dots and names.

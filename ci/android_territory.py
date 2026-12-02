@@ -331,7 +331,7 @@ def country_center_near(guard,code,bounds,w):
     return own<=limit and (own==0 or own<=foreign+1),own
 
 
-def compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,*,initial=16):
+def compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,*,initial=16,northwest=False,on_size=None):
     """Last resort for tiny territory / large rings. Center stays local.
     Prefer own land and exact coast; if neighboring coast is closer, use
     a short leader to a genuine own anchor. Never cover foreign land or
@@ -358,6 +358,8 @@ def compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,*,
                 continue
             seen.add((mx,my))
             if math.hypot(mx-cx,my-cy)<=exact:
+                continue
+            if northwest and not (mx<cx and my<cy):
                 continue
             candidates.append((mx,my,x,y))
     candidates.sort(key=lambda p:(p[0]-p[2])**2+(p[1]-p[3])**2)
@@ -406,6 +408,8 @@ def compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,*,
                     draw.line((x,y,*end),fill=(255,246,225,255),width=1)
                 draw.text((tx-tb[0],ty-tb[1]),line,font=font,
                           fill=(255,246,225,255),stroke_width=stroke,stroke_fill=(12,19,24,255))
+                if on_size is not None:
+                    on_size(sz)
                 return b
     return None
 

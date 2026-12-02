@@ -407,8 +407,10 @@ def _check_atlas(app,engine,Image):
         def __init__(self,canvas):
             self.impl=ImageDraw.Draw(canvas)
             self.boxes=[]
+            self.font_sizes={}
         def __getattr__(self,key): return getattr(self.impl,key)
         def text(self,xy,name,**kw):
+            self.font_sizes[name]=kw['font'].size
             b=self.impl.textbbox(xy,name,font=kw['font'],stroke_width=kw.get('stroke_width',0))
             for old,other in self.boxes:
                 assert not (b[0]<old[2] and b[2]>old[0] and b[1]<old[3] and b[3]>old[1]),(name,other,b,old)
@@ -561,6 +563,10 @@ def _check_atlas(app,engine,Image):
                     b=next(b for b,n in probe.boxes if n==label)
                     guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
                     assert guard(code,b),(span,language,label,b)
+                dom='DOMINICAN REPUBLIC' if language=='en' else 'REPÚBLICA DOMINICANA'
+                if dom in names and 'Santo Domingo' in names:
+                    assert probe.font_sizes[dom]>probe.font_sizes['Santo Domingo'],(span,language,probe.font_sizes)
+                assert 'Tegucigalpa' not in names
                 if only:
                     allowed_names={ (area_english_name(app.data_dir,0,code,name) if language=='en' else name).upper()
                                     for _,name,code,_ in candidates}
@@ -581,6 +587,10 @@ def _check_atlas(app,engine,Image):
             guard=country_label_guard(app.data_dir,*canvas.size,lat,lon,span)
             near,distance=country_center_near(guard,'CRI',b,canvas.width)
             assert near and guard('CRI',b),(span,only,b,distance)
+            if span>=6000:
+                mx,my=(b[0]+b[2])/2,(b[1]+b[3])/2
+                assert mx<canvas.width/2 and my<canvas.height/2,(span,only,b)
+                assert ((mx-canvas.width/2)**2+(my-canvas.height/2)**2)**.5<canvas.width*.12,(span,only,b)
             print(f'MAPAS_COSTA_RICA_CENTRO span={span} solo={only} distancia_px={distance:.2f} etiquetas_seg={perf_counter()-started:.3f}',flush=True)
     # Measure complete, distinct 2K PNG generations, not cached repeats.
     for span in (3500,6000,8500):
@@ -959,7 +969,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.18','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.19','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

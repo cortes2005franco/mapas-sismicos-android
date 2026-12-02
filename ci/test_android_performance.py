@@ -992,3 +992,51 @@ def test_country_label_center_rejects_far_ocean_even_if_edge_touches(tmp_path):
     assert not country_center_near(guard,"CRI",far,w)[0]
     close=(coast-35,h/2-10,coast+5,h/2+10)
     assert country_center_near(guard,"CRI",close,w)[0]
+
+
+
+def test_new_hidden_labels_and_country_font_priority():
+    from android_editorial_labels import hidden_area,show_editorial_city,area_font_ratio
+    for name in ("Base naval de la bahía de Guantánamo","Guantanamo Bay Naval Base",
+                 "Islas ultramarinas de Estados Unidos","United States Minor Outlying Islands"):
+        assert hidden_area(name,"")
+    assert not hidden_area("Estados Unidos","USA")
+    assert not hidden_area("Cuba","CUB")
+    for span in (250,3500,8500):
+        assert not show_editorial_city(("Tegucigalpa",14,-87,1000000,"HN","00","PPLC",3),span)
+        assert area_font_ratio("República Dominicana",.01,1000,span)==.017
+
+
+def test_costa_rica_northwest_preference_not_distant_island(tmp_path):
+    from android_territory import _init,_path,country_label_guard
+    from android_editorial_labels import draw_labels
+    from shapely.geometry import box
+    from shapely import wkb
+    from PIL import Image,ImageDraw
+    db=_path(tmp_path);db.parent.mkdir()
+    lat,lon=9.486,-84.231
+    with sqlite3.connect(db) as con:
+        _init(con)
+        for code,name,poly in (
+            ("CRI","Costa Rica",box(-85.8,8.7,-83,10.5)),
+            ("CRI","Costa Rica",box(-87.1,5.4,-87,5.5)),
+            ("NIC","Nicaragua",box(-86,10.6,-83.1,13)),
+            ("PAN","Panamá",box(-82.9,7,-79,9.9))):
+            con.execute("INSERT INTO areas VALUES(?,?,?,?,?,?,?,?,?)",
+                        (0,code,name,*poly.bounds,poly.area,wkb.dumps(poly)))
+    class Probe:
+        def __init__(self):
+            self.impl=ImageDraw.Draw(Image.new("RGBA",(2160,2700)))
+            self.boxes={}
+        def __getattr__(self,key): return getattr(self.impl,key)
+        def text(self,xy,name,**kw):
+            self.boxes[name]=self.impl.textbbox(xy,name,font=kw["font"],stroke_width=kw.get("stroke_width",0))
+            return self.impl.text(xy,name,**kw)
+    for span in (6000,8500):
+        probe=Probe()
+        draw_labels(probe,tmp_path,2160,2700,lat,lon,span,epicenter_scale=1.5,countries_only=True)
+        b=probe.boxes["COSTA RICA"]
+        x,y=(b[0]+b[2])/2,(b[1]+b[3])/2
+        assert x<1080 and y<1350,b
+        assert ((x-1080)**2+(y-1350)**2)**.5<2160*.12,b
+        assert country_label_guard(tmp_path,2160,2700,lat,lon,span)("CRI",b)
