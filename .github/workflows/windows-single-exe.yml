@@ -1,0 +1,82 @@
+name: Windows 11 - EXE único 0.4.19
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ci/windows_single_launcher.cs
+      - .github/workflows/windows-single-exe.yml
+permissions:
+  contents: read
+concurrency:
+  group: windows-single-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compilar-exe-unico:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Descargar y verificar edición Windows ya comprobada
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --retry 3 --output payload.zip "https://github.com/cortes2005franco/mapas-sismicos-android/releases/download/windows-0.4.19-47738692076-1/Mapas-Sismicos-Windows-0.4.19-x64.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expected = "1b0a9873f86ecef2997f1439aa6cb3fc038990de0879afcc8b66b1237f5ad6da"
+          if ((Get-FileHash payload.zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "SHA256 del paquete no coincide" }
+          python -m pip install "Pillow>=10,<13"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "from PIL import Image; im=Image.open('ci/epicentro_alternativo.png').convert('RGBA'); im.save('mapas.ico',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compilar ejecutable único x64 con atlas integrado
+        shell: pwsh
+        run: |
+          $framework = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
+          $compiler = Join-Path $framework "csc.exe"
+          & $compiler /nologo /target:winexe /platform:x64 /optimize+ /win32icon:mapas.ico /out:Mapas-Sismicos-0.4.19-Windows-x64.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /resource:payload.zip,MapasSismicos.payload.zip ci/windows_single_launcher.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Item Mapas-Sismicos-0.4.19-Windows-x64.exe).Length -lt (Get-Item payload.zip).Length) { throw "EXE sin atlas" }
+      - name: Probar archivo aislado y reutilización del atlas
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP "Prueba EXE unico"
+          New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          $exe = Join-Path $folder "Mapas-Sismicos.exe"
+          Copy-Item Mapas-Sismicos-0.4.19-Windows-x64.exe $exe
+          if (@(Get-ChildItem $folder).Count -ne 1) { throw "La prueba requiere solamente el EXE" }
+          $cache = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "MapasSismicos\programa\0.4.19-1b0a9873f86ecef29"
+          if (Test-Path $cache) { throw "La prueba inicial debe empezar sin cache" }
+          $reports = @()
+          $first = $null
+          for ($i=1; $i -le 2; $i++) {
+            $report = Join-Path $folder "test-$i.json"
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $exe -ArgumentList @("--self-test", ('"' + $report + '"')) -PassThru -Wait
+            $watch.Stop()
+            if (Test-Path $report) { Get-Content $report }
+            if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Falló EXE único, intento $i" }
+            $json = Get-Content $report -Raw | ConvertFrom-Json
+            if (!$json.ok) { throw "Falló generación offline" }
+            $marker = Get-Item (Join-Path $cache ".atlas-completo")
+            if ($i -eq 1) { $first = $marker.LastWriteTimeUtc }
+            elseif ($marker.LastWriteTimeUtc -ne $first) { throw "El atlas fue extraído otra vez" }
+            $reports += @{ intento=$i; segundos=$watch.Elapsed.TotalSeconds; mapas=$json.maps }
+          }
+          @{ version="0.4.19"; ok=$true; archivo_unico=$true; cache_reutilizado=$true; pruebas=$reports } | ConvertTo-Json -Depth 7 | Set-Content -Encoding UTF8 windows-single-test.json
+      - name: Calcular SHA256 y publicar
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = "Mapas-Sismicos-0.4.19-Windows-x64.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  $exe" | Set-Content -Encoding ascii "$exe.sha256"
+          $tag = "windows-single-0.4.19-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag $exe "$exe.sha256" windows-single-test.json --target $env:GITHUB_SHA --title "Mapas Sísmicos 0.4.19 Windows - EXE único" --notes "Descarga solamente el EXE y ábrelo. Primera apertura: prepara el atlas local automáticamente, sin administrador ni internet. Las siguientes aperturas reutilizan los archivos internos. Mismo programa y atlas que la edición Windows verificada. Sin firma digital comercial." --latest=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
