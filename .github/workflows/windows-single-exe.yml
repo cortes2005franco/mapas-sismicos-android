@@ -66,7 +66,15 @@ jobs:
           $exe = Join-Path $folder "Mapas-Sismicos.exe"
           Copy-Item Mapas-Sismicos-0.4.19-Windows-x64.exe $exe
           if (@(Get-ChildItem $folder).Count -ne 1) { throw "La prueba requiere solamente el EXE" }
-          $cache = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "MapasSismicos\programa\0.4.19-1b0a9873f86ecef29"
+          # Derive the expected folder from the very same constants as the launcher.
+          $sourceText = Get-Content -LiteralPath "ci\windows_single_launcher.cs" -Raw
+          $hashMatch = [regex]::Match($sourceText, 'PayloadHash = "([0-9a-f]{64})"')
+          $versionMatch = [regex]::Match($sourceText, 'Version = "([^"]+)"')
+          if (!$hashMatch.Success -or !$versionMatch.Success) { throw "No se pudo leer la identidad del atlas" }
+          $atlasHash = $hashMatch.Groups[1].Value
+          $cacheName = $versionMatch.Groups[1].Value + "-" + $atlasHash.Substring(0,16)
+          $cache = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) ("MapasSismicos\programa\" + $cacheName)
+          Write-Host "Cache esperada: $cache"
           if (Test-Path $cache) { throw "La prueba inicial debe empezar sin cache" }
           $reports = @()
           $first = $null
@@ -79,7 +87,8 @@ jobs:
             if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Falló EXE único, intento $i" }
             $json = Get-Content $report -Raw | ConvertFrom-Json
             if (!$json.ok) { throw "Falló generación offline" }
-            $marker = Get-Item (Join-Path $cache ".atlas-completo")
+            $marker = Get-Item -LiteralPath (Join-Path $cache ".atlas-completo") -Force
+            if ((Get-Content -LiteralPath $marker.FullName -Raw).Trim() -ne $atlasHash) { throw "Identidad del atlas incorrecta" }
             if ($i -eq 1) { $first = $marker.LastWriteTimeUtc }
             elseif ($marker.LastWriteTimeUtc -ne $first) { throw "El atlas fue extraído otra vez" }
             $reports += @{ intento=$i; segundos=$watch.Elapsed.TotalSeconds; mapas=$json.maps }
