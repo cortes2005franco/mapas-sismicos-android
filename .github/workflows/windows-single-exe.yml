@@ -39,7 +39,23 @@ jobs:
         run: |
           $framework = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
           $compiler = Join-Path $framework "csc.exe"
-          & $compiler /nologo /target:winexe /platform:x64 /optimize+ /win32icon:mapas.ico /out:Mapas-Sismicos-0.4.19-Windows-x64.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /resource:payload.zip,MapasSismicos.payload.zip ci/windows_single_launcher.cs
+          # Use a local source basename and explicit argument strings: the
+          # legacy .NET Framework compiler treats forward slashes as switches.
+          Copy-Item -LiteralPath "ci\windows_single_launcher.cs" -Destination "windows_single_launcher.cs"
+          $source = (Resolve-Path "windows_single_launcher.cs").Path
+          $payload = (Resolve-Path "payload.zip").Path
+          $icon = (Resolve-Path "mapas.ico").Path
+          $output = Join-Path $PWD "Mapas-Sismicos-0.4.19-Windows-x64.exe"
+          $compilerArgs = @(
+            '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
+            "/win32icon:$icon", "/out:$output",
+            '/reference:System.Windows.Forms.dll',
+            '/reference:System.Drawing.dll',
+            '/reference:System.IO.Compression.dll',
+            "/resource:$payload,MapasSismicos.payload.zip",
+            $source
+          )
+          & $compiler @compilerArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ((Get-Item Mapas-Sismicos-0.4.19-Windows-x64.exe).Length -lt (Get-Item payload.zip).Length) { throw "EXE sin atlas" }
       - name: Probar archivo aislado y reutilización del atlas
