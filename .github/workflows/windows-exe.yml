@@ -1,0 +1,129 @@
+name: Windows 11 - Mapas Sismicos 0.4.19
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ci/windows_app.py
+      - .github/workflows/windows-exe.yml
+permissions:
+  contents: read
+concurrency:
+  group: windows-map-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preparar-motor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 6677c1ef4767d166b8a729d94b4471883584b023
+          path: upstream
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Preparar el motor exacto de Android 0.4.19
+        working-directory: upstream
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-dejavu-core
+          unzip -oq mapas_sismicos_android_ci_v36.zip
+          python ci/android_assets.py --patch
+          python -m pip install "Pillow>=10,<13" pyshp shapely pytest
+          cd mapas_sismicos_android_ci_v36
+          bash probar_antes_de_compilar.sh
+      - name: Reutilizar atlas exacto de la APK publicada
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output verified.apk 'https://github.com/cortes2005franco/mapas-sismicos-android/releases/download/android-ci-46800659045-1/Mapas-Sismicos-Android.apk'
+          echo '9f0266f0fc30b0c880f98c338b0b58929630e3021dc9c8a5606f7f64e0cc9062  verified.apk' | sha256sum -c -
+          mkdir -p prepared
+          cp upstream/mapas_sismicos_android_ci_v36/*.py prepared/
+          cp -r upstream/mapas_sismicos_android_ci_v36/assets prepared/
+          cp ci/windows_app.py prepared/
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import shutil
+          with ZipFile("verified.apk") as z:
+              with z.open("assets/cartografia_base.zip") as src, Path("prepared/cartografia_base.zip").open("wb") as dst:
+                  shutil.copyfileobj(src,dst,1024*1024)
+          with ZipFile("prepared/cartografia_base.zip") as z:
+              assert "admin1/epicenter_territory_v1.sqlite3" in z.namelist()
+              assert "editorial_v1/manifest.json" in z.namelist()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-motor-atlas-0419
+          path: prepared
+          compression-level: 0
+          retention-days: 3
+  compilar-y-probar-windows:
+    needs: preparar-motor
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-motor-atlas-0419
+          path: prepared
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Dependencias nativas Windows x64
+        run: python -m pip install "Pillow>=10,<13" pyshp shapely "pyinstaller>=6.12,<7"
+      - name: Crear ejecutable portable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name Mapas-Sismicos --paths prepared --add-data "prepared/assets;assets" --exclude-module jnius --exclude-module kivy --exclude-module rasterio prepared/windows_app.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "from zipfile import ZipFile; from pathlib import Path; d=Path('dist/Mapas-Sismicos/data'); d.mkdir(); z=ZipFile('prepared/cartografia_base.zip'); assert all(not n.startswith('/') and '..' not in Path(n).parts for n in z.namelist()); z.extractall(d); z.close()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Probar EXE real y mapas offline 2K
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist/Mapas-Sismicos/Mapas-Sismicos.exe").Path
+          $report = Join-Path $PWD "windows-test.json"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--self-test", ('"' + $report + '"')) -PassThru -Wait
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Falló el ejecutable Windows" }
+          if (!(Get-Content $report -Raw | ConvertFrom-Json).ok) { throw "Falló prueba offline" }
+      - name: Empaquetar y calcular SHA-256
+        shell: pwsh
+        run: |
+          @"
+          Mapas Sismicos 0.4.19 para Windows 11 x64
+          Extrae TODO el ZIP y abre Mapas-Sismicos.exe.
+          No requiere Python, permisos de administrador ni internet.
+          Conserva la carpeta data y _internal junto al ejecutable.
+          Mapas generados: %LOCALAPPDATA%\MapasSismicos\imagenes
+          Motor y atlas de Android 0.4.19 (commit 6677c1ef4767d166b8a729d94b4471883584b023).
+          "@ | Set-Content -Encoding UTF8 dist/Mapas-Sismicos/LEEME.txt
+          python -c "import shutil; shutil.make_archive('Mapas-Sismicos-Windows-0.4.19-x64','zip','dist','Mapas-Sismicos')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = "Mapas-Sismicos-Windows-0.4.19-x64.zip"
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Set-Content -Encoding ascii "$zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MAPAS-SISMICOS-WINDOWS-0419-X64
+          path: |
+            Mapas-Sismicos-Windows-0.4.19-x64.zip
+            Mapas-Sismicos-Windows-0.4.19-x64.zip.sha256
+            windows-test.json
+          compression-level: 0
+      - name: Publicar Windows sin sustituir la última APK
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "windows-0.4.19-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag Mapas-Sismicos-Windows-0.4.19-x64.zip Mapas-Sismicos-Windows-0.4.19-x64.zip.sha256 windows-test.json --target $env:GITHUB_SHA --title "Mapas Sísmicos 0.4.19 para Windows x64" --notes "Edición portable. Extraer el ZIP completo y abrir Mapas-Sismicos.exe. Mismo motor y atlas de Android 0.4.19. Prueba automatizada en Windows x64. Sin firma digital comercial." --latest=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
