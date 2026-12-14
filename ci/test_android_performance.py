@@ -1003,7 +1003,7 @@ def test_new_hidden_labels_and_country_font_priority():
     assert not hidden_area("Estados Unidos","USA")
     assert not hidden_area("Cuba","CUB")
     for span in (250,3500,8500):
-        assert not show_editorial_city(("Tegucigalpa",14,-87,1000000,"HN","00","PPLC",3),span)
+        assert show_editorial_city(("Tegucigalpa",14,-87,1000000,"HN","00","PPLC",3),span)
         assert area_font_ratio("República Dominicana",.01,1000,span)==.017
 
 
@@ -1040,3 +1040,15 @@ def test_costa_rica_northwest_preference_not_distant_island(tmp_path):
         assert x<1080 and y<1350,b
         assert ((x-1080)**2+(y-1350)**2)**.5<2160*.12,b
         assert country_label_guard(tmp_path,2160,2700,lat,lon,span)("CRI",b)
+
+
+
+def test_central_america_only_national_capitals_all_views():
+    from android_editorial_labels import CENTRAL_CAPITALS,show_editorial_city,area_font_ratio
+    for span in (250,450,900,1200,1600,2200,2800,3500,6000,8500):
+        for code,name in CENTRAL_CAPITALS.items():
+            assert show_editorial_city((name,10,-84,100000,""+code,"01","PPLC",3),span)
+            assert not show_editorial_city(("Other city",10,-84,999999,code,"01","PPLA",4),span)
+            assert not show_editorial_city(("Other town",10,-84,999999,code,"01","PPL",4),span)
+        for name in ("Costa Rica","Honduras","Panamá","Guatemala","El Salvador","Nicaragua","Belice"):
+            assert area_font_ratio(name,.001,1000,span)==.017

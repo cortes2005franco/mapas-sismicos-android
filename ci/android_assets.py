@@ -566,7 +566,7 @@ def _check_atlas(app,engine,Image):
                 dom='DOMINICAN REPUBLIC' if language=='en' else 'REPÚBLICA DOMINICANA'
                 if dom in names and 'Santo Domingo' in names:
                     assert probe.font_sizes[dom]>probe.font_sizes['Santo Domingo'],(span,language,probe.font_sizes)
-                assert 'Tegucigalpa' not in names
+                # Updated editorial rule: Central America has national capitals only.
                 if only:
                     allowed_names={ (area_english_name(app.data_dir,0,code,name) if language=='en' else name).upper()
                                     for _,name,code,_ in candidates}
@@ -969,7 +969,7 @@ def _check_report_coordinates():
 
     p=ROOT/'buildozer.spec'
     s=p.read_text(encoding='utf-8')
-    s=replace(s,'version = 0.2.0','version = 0.4.19','version APK')
+    s=replace(s,'version = 0.2.0','version = 0.4.20','version APK')
     s=replace(s,'source.exclude_dirs = tests,__pycache__,data,.git',
         'source.exclude_dirs = tests,__pycache__,data,.git\n'
         'source.exclude_patterns = cartografia_base.zip\n'

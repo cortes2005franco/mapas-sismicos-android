@@ -217,7 +217,7 @@ def country_label_guard(root,w,h,lat,lon,span_km):
     bounding boxes, and reuse it during this render.
     """
     from android_editorial_labels import spans
-    from shapely.geometry import box
+    from shapely.geometry import box,Point
     from shapely import wkb
     from contextlib import closing
     ls,os=spans(lat,w,h,span_km)
@@ -227,6 +227,7 @@ def country_label_guard(root,w,h,lat,lon,span_km):
         def no_atlas(code,bounds):
             return True
         no_atlas.proximity=lambda code,bounds,limit:(0,float("inf"))
+        no_atlas.code_at=lambda x,y:None
         return no_atlas
     west,east=lon-os/2,lon+os/2
     south,north=max(-90,lat-ls/2),min(90,lat+ls/2)
@@ -272,6 +273,7 @@ def country_label_guard(root,w,h,lat,lon,span_km):
                 raw=con.execute("SELECT wkb FROM areas WHERE rowid=?",(rid,)).fetchone()[0]
             cache[rid]=wkb.loads(raw)
         return cache[rid]
+    @lru_cache(maxsize=4096)
     def safe(code,bounds):
         x0,y0,x1,y1=bounds
         left=west+x0/w*os
@@ -294,6 +296,7 @@ def country_label_guard(root,w,h,lat,lon,span_km):
             if prepared[rid].intersects(rects[shift]):
                 return False
         return True
+    @lru_cache(maxsize=4096)
     def proximity(code,bounds,limit):
         """Distance in actual map pixels to the own and nearest foreign
         land. A water label must be close to its own coast, not just in an
@@ -319,7 +322,19 @@ def country_label_guard(root,w,h,lat,lon,span_km):
             else:
                 foreign=min(foreign,distance)
         return own,foreign
+    def code_at(x,y):
+        lon_here=west+x/w*os
+        lat_here=lat+(.5-y/h)*ls
+        for i in nearby((x,y,x,y)):
+            rid,code,a,b,c,d,shift=metadata[i]
+            if a<=lon_here<=c and b<=lat_here<=d:
+                if rid not in prepared:
+                    prepared[rid]=prep(geometry(rid))
+                if prepared[rid].covers(Point(lon_here-shift,lat_here)):
+                    return code
+        return None
     safe.proximity=proximity
+    safe.code_at=code_at
     return safe
 
 def country_center_near(guard,code,bounds,w):
@@ -414,7 +429,7 @@ def compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,*,
     return None
 
 
-def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None,language="es"):
+def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000,guard=None,language="es",on_size=None):
     """Country-only focus label, close to its own land and the epicenter.
 
     Use exact country polygons, shared text reservations, and a short
@@ -479,6 +494,8 @@ def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000
             _,tx,ty,bounds=best
             draw.text((tx-tb[0],ty-tb[1]),line,font=font,
                       fill=(255,255,255,255),stroke_width=stroke,stroke_fill=(10,18,25,255))
+            if on_size is not None:
+                on_size(font.size)
             return country,region,bounds
     # A large marker may occupy the whole country. Permit compact type
     # over its rings, but never over the exact center. Use real land anchors
@@ -491,7 +508,7 @@ def focus_label(draw,root,w,h,lat,lon,scale,font_factory,*,avoid=(),span_km=6000
             anchors.extend(((.5+(x-lon)/os)*w,(.5-(y-lat)/ls)*h) for y,x in points)
             break
     bounds=compact_country_label(draw,code,line,w,h,guard,font_factory,anchors,avoid,
-                                 initial=max(12,round(w*.010)))
+                                 initial=max(12,round(w*.010)),on_size=on_size)
     return country,region,bounds
 
 

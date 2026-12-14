@@ -378,6 +378,19 @@ def hidden_area(name,code):
             or ("outlying islands" in key and ("united states" in key or key.startswith("us ")))
             or ("islas ultramarinas" in key and "estados unidos" in key))
 
+# National capitals only in the seven Central American countries.
+CENTRAL_CAPITALS={
+    "BZ":"belmopan","GT":"guatemala city","HN":"tegucigalpa",
+    "SV":"san salvador","NI":"managua","CR":"san jose","PA":"panama city"
+}
+CENTRAL_COUNTRY_CODES={"BZ":"BLZ","GT":"GTM","HN":"HND","SV":"SLV","NI":"NIC","CR":"CRI","PA":"PAN"}
+CENTRAL_NAMES=frozenset({"belice","belize","guatemala","honduras","el salvador","nicaragua","costa rica","panama"})
+
+def central_capital(row):
+    # PPLC is the authoritative GeoNames national-capital classification.
+    # Keep the actual database row and coordinates, never a hand-positioned dot.
+    return row[4] in CENTRAL_CAPITALS and row[6]=="PPLC"
+
 def island_capital(row):
     return (row[4],norm(row[0])) in {("DO","santo domingo"),("PR","san juan")}
 
@@ -394,8 +407,10 @@ def show_country_area(name,code,anchors,span_km):
 
 def show_editorial_city(row,span_km):
     name,lat,lon,_,code,*_=row
-    if code in HIDDEN_CITY_CODES or (code=="HN" and norm(name)=="tegucigalpa"):
+    if code in HIDDEN_CITY_CODES:
         return False
+    if code in CENTRAL_CAPITALS:
+        return central_capital(row)
     if hidden_area(name,""):
         return False
     # Apply the requested island rules at every zoom and in both languages.
@@ -463,7 +478,7 @@ def area_font_ratio(name,area,view_area,span_km,anchors=()):
     fraction=area/max(view_area,1e-12)
     key=norm(name)
     # Puerto Rico must retain standard country typography at wide scales.
-    if key in {"puerto rico","republica dominicana","dominican republic"}:
+    if key in CENTRAL_NAMES or key in {"puerto rico","republica dominicana","dominican republic"}:
         return .017
     # France in the Caribbean is a small overseas territory; metropolitan
     # France must retain normal country typography.
@@ -517,6 +532,41 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
     # must adapt to real city positions, not erase them.
     rendered=[]
     country_font_sizes={}
+    # Primary labels reserve their original rectangles first. Their final
+    # font is painted after the country pass so no city can outrank its country.
+    pending_city_text=[]
+    country_pass_done=False
+    guard=country_label_guard(root,w,h,lat,lon,span_km)
+
+    def city_size_limit(row,x,y,size):
+        code=CENTRAL_COUNTRY_CODES.get(row[4])
+        if row[4]=="DO": code="DOM"
+        if row[4]=="PR": code="PRI"
+        if not code and any(v<=size for v in country_font_sizes.values()):
+            code=guard.code_at(x,y)
+        country_size=country_font_sizes.get(code)
+        return min(size,max(4,country_size-max(1,round(w*.0014)))) if country_size else size
+
+    def paint_city_text(row,x,y,at_center,placed,name,fill,stroke):
+        font,tb,tx,ty,b,leader=placed
+        size=city_size_limit(row,x,y,font.size)
+        if size<font.size:
+            oldw,oldh=tb[2]-tb[0],tb[3]-tb[1]
+            font=_font(size)
+            tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
+            tw,th=tb[2]-tb[0],tb[3]-tb[1]
+            tx,ty=tx+(oldw-tw)/2,ty+(oldh-th)/2
+            b=(tx-2,ty-2,tx+tw+2,ty+th+2)
+        if leader and not at_center:
+            end=(max(b[0],min(x,b[2])),max(b[1],min(y,b[3])))
+            dx,dy=end[0]-x,end[1]-y
+            denom=dx*dx+dy*dy
+            u=max(0,min(1,((center[0]-x)*dx+(center[1]-y)*dy)/max(denom,1e-9)))
+            if math.hypot(x+u*dx-center[0],y+u*dy-center[1])>exact_center:
+                draw.line((x,y,*end),fill=(255,242,207,255),width=max(1,stroke))
+        draw.text((tx-tb[0],ty-tb[1]),name,font=font,fill=fill,
+                  stroke_width=stroke,stroke_fill=(12,19,24,255))
+
     def collect(candidates):
         result=[]
         for row in candidates:
@@ -548,11 +598,10 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             stroke=max(1,round(w/1150))
             normal=max(12,round(w*(.011 if rank>=4 or feature=="PPLC" else .010)))
             sizes=(normal,max(11,round(w*.0095)),max(10,round(w*.008))) if priority else (normal,)
-            if island_capital(row):
+            if island_capital(row) or central_capital(row):
                 sizes=(*sizes,max(9,round(w*.0065)))
-            if country=="DO" and "DOM" in country_font_sizes:
-                cap=max(5,country_font_sizes["DOM"]-max(2,round(w*.0014)))
-                sizes=tuple(min(size,cap) for size in sizes)
+            if country_pass_done:
+                sizes=tuple(city_size_limit(row,x,y,size) for size in sizes)
             gap=max(4,round(w*.003))
             placed=None
             # First try exactly the same centered-above placement for all
@@ -574,7 +623,7 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                     tb=draw.textbbox((0,0),name,font=font,stroke_width=stroke)
                     tw,th=tb[2]-tb[0],tb[3]-tb[1]
                     extras=(0,round(w*.008),round(w*.018),round(w*.032),round(w*.05))
-                    if island_capital(row):
+                    if island_capital(row) or central_capital(row):
                         extras=(*extras,round(w*.065),round(w*.085))
                     for extra in extras:
                         distance=r+gap+extra
@@ -596,28 +645,24 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
                     draw.ellipse((x-r,y-r,x+r,y+r),fill=fill,
                                  outline=(12,19,24,255),width=max(1,stroke))
             if placed:
-                font,tb,tx,ty,b,leader=placed
-                if leader and not at_center:
-                    end=(max(b[0],min(x,b[2])),max(b[1],min(y,b[3])))
-                    # Avoid drawing a leader across the exact epicenter.
-                    dx,dy=end[0]-x,end[1]-y
-                    denom=dx*dx+dy*dy
-                    u=max(0,min(1,((center[0]-x)*dx+(center[1]-y)*dy)/max(denom,1e-9)))
-                    if math.hypot(x+u*dx-center[0],y+u*dy-center[1])>exact_center:
-                        draw.line((x,y,*end),fill=(255,242,207,255),width=max(1,stroke))
-                draw.text((tx-tb[0],ty-tb[1]),name,font=font,fill=fill,
-                          stroke_width=stroke,stroke_fill=(12,19,24,255))
-                occupied.append(b)
+                if country_pass_done:
+                    paint_city_text(row,x,y,at_center,placed,name,fill,stroke)
+                else:
+                    pending_city_text.append((row,x,y,at_center,placed,name,fill,stroke))
+                occupied.append(placed[4])
                 rendered.append(name)
 
     primary=[r for r in rows if essential_label(r,lat,lon)]
     secondary=[r for r in rows if not essential_label(r,lat,lon)]
     # Reserve the two named capitals before other cities, countries or
     # maritime labels, rather than merely keeping them in the city query.
-    deferred_dom=collect([r for r in primary if r[4]=="DO" and island_capital(r)])
-    priority_islands=[r for r in primary if island_capital(r) and r[4]!="DO"]
+    def deferred_capital(r):
+        return central_capital(r) or (r[4]=="DO" and island_capital(r))
+    deferred=collect([r for r in primary if deferred_capital(r)])
+    # Only reserve their dots until the country names have been laid out.
+    priority_islands=[r for r in primary if island_capital(r) and not deferred_capital(r)]
     render_points(collect(priority_islands),True)
-    render_points(collect([r for r in primary if not island_capital(r)]),True)
+    render_points(collect([r for r in primary if not island_capital(r) and not deferred_capital(r)]),True)
     # All text layers share the exact same reservations. Marine names
     # choose a free position in their own polygon before country names.
     if not countries_only and (Path(root)/"marine").exists():
@@ -626,7 +671,6 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         if language=="en":
             marine_options["language"]="en"
         render_marine_labels(draw,root,lat,lon,(w,h),span_km,**marine_options)
-    guard=country_label_guard(root,w,h,lat,lon,span_km)
     actual_country,actual_region,actual_code=territory(root,lat,lon)
     # Dominican Republic uses its own northeast coastal layout below, even
     # when the epicenter is in the sea or on the island.
@@ -634,7 +678,8 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         focus_country,focus_region,focus_box=actual_country,actual_region,None
     else:
         focus_country,focus_region,focus_box=focus_label(draw,root,w,h,lat,lon,epicenter_scale,_font,
-                                                         avoid=occupied,span_km=span_km,guard=guard,language=language)
+                                                         avoid=occupied,span_km=span_km,guard=guard,language=language,
+                                                         on_size=lambda size:country_font_sizes.__setitem__(actual_code,size))
     if focus_box is not None:
         occupied.append(focus_box)
     protected=[]
@@ -807,10 +852,12 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
             pixels=[((.5+(x-lon)/os)*w,(.5-(y-lat)/ls)*h) for y,x in anchors]
             if any(math.hypot(x-w/2,y-h/2)<=w*.12 for x,y in pixels):
                 b=compact_country_label(draw,code,label.upper(),w,h,guard,_font,pixels,occupied,
-                                        initial=max(12,round(w*.013)),northwest=True)
+                                        initial=max(12,round(w*.017)),northwest=True,
+                                        on_size=lambda size:country_font_sizes.__setitem__(code,size))
                 if not b:
                     b=compact_country_label(draw,code,label.upper(),w,h,guard,_font,pixels,occupied,
-                                            initial=max(12,round(w*.013)))
+                                            initial=max(12,round(w*.017)),
+                                            on_size=lambda size:country_font_sizes.__setitem__(code,size))
                 if b:
                     occupied.append(b)
                     continue
@@ -831,7 +878,10 @@ def draw_labels(draw,root,w,h,lat,lon,span_km,*,sea_mask=None,epicenter_scale=1.
         recover_country(name.upper(),code,anchors,ratio)
     if countries_only:
         return rendered
-    render_points(deferred_dom,True)
+    country_pass_done=True
+    for args in pending_city_text:
+        paint_city_text(*args)
+    render_points(deferred,True)
     # State names in the US; three requested Mexican states; selected
     # Russian Far East divisions. Separate budget, not at the expense of
     # the explicitly requested city dots and names.
