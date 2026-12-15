@@ -348,8 +348,52 @@ jobs:
           # Reducir los mensajes DEBUG excesivos sin cambiar los resultados de las pruebas.
           sed -i 's/^log_level = 2$/log_level = 1/' mapas_sismicos_android_ci_v36/buildozer.spec
           grep -q '^log_level = 1$' mapas_sismicos_android_ci_v36/buildozer.spec
+          # Prepare a known complete SDK before removing the runner's large
+          # preinstalled toolchains. Buildozer's automatic latest build-tools
+          # download previously returned without an executable aidl.
+          spec=mapas_sismicos_android_ci_v36/buildozer.spec
+          api="$(sed -nE 's/^[[:space:]]*android\.api[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$spec" | head -1)"
+          test -n "$api"
+          sdk_origin="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk_origin/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$manager" ]; then
+            manager="$(find "$sdk_origin/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -1)"
+          fi
+          test -x "$manager"
+          sdk="$GITHUB_WORKSPACE/.ci-android-sdk"
+          mkdir -p "$sdk/cmdline-tools/latest"
+          cp -aL "$(dirname "$(dirname "$manager")")/." "$sdk/cmdline-tools/latest/"
+          # Keep both paths understood by old and new Buildozer releases.
+          ln -s cmdline-tools/latest "$sdk/tools"
+          if [ -d "$sdk_origin/licenses" ]; then cp -a "$sdk_origin/licenses" "$sdk/"; fi
+          tools_version="$api.0.0"
+          if [ "$api" -lt 34 ]; then tools_version=34.0.0; fi
+          # Explicitly install the API and stable build tools; no preview SDK.
+          for attempt in 1 2 3; do
+            if "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install "platform-tools" "platforms;android-$api" "build-tools;$tools_version"; then
+              if [ -x "$sdk/build-tools/$tools_version/aidl" ] && [ -s "$sdk/platforms/android-$api/android.jar" ]; then break; fi
+            fi
+            sleep 5
+          done
+          test -x "$sdk/build-tools/$tools_version/aidl"
+          test -x "$sdk/build-tools/$tools_version/aapt2"
+          test -s "$sdk/platforms/android-$api/android.jar"
+          test -x "$sdk/platform-tools/adb"
+          echo "SDK comprobado: API $api, build-tools $tools_version, AIDL presente"
+          # The container user may differ from the runner UID.
+          chmod -R a+rwX "$sdk"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path=Path("mapas_sismicos_android_ci_v36/buildozer.spec")
+          s=path.read_text(encoding="utf-8")
+          s=re.sub(r"(?m)^[ \t]*android\.(?:sdk_path|skip_update)[ \t]*=.*\n", "", s)
+          assert s.count("[app]")==1
+          s=s.replace("[app]", "[app]\nandroid.sdk_path = /home/user/hostcwd/.ci-android-sdk\nandroid.skip_update = True",1)
+          path.write_text(s,encoding="utf-8")
+          PY
           # El runner Ubuntu incluye SDK Android, .NET y toolchains ajenos a esta
-          # compilación: Buildozer instala su propio SDK/NDK dentro de Docker.
+          # compilación. Se conserva el SDK comprobado dentro del workspace.
           # La ejecución #44977596307 agotó el disco (15 GB libres al iniciar).
           echo 'Liberar herramientas preinstaladas no utilizadas por Buildozer:'
           sudo du -sh /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache /usr/share/swift 2>/dev/null || true
@@ -365,11 +409,11 @@ jobs:
           df -h .
           free -h
           trap 'echo "Recursos del runner después de Buildozer:"; df -h .; free -h' EXIT
-          docker pull ghcr.io/kivy/buildozer:latest
+          docker pull ghcr.io/kivy/buildozer@sha256:92860ae3822fd533b90ab11f7c2272859980d34b791b1454a09a90e9849a5c7a
           docker run --rm \
             --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin:ro" \
             --entrypoint /bin/sh \
-            ghcr.io/kivy/buildozer:latest \
+            ghcr.io/kivy/buildozer@sha256:92860ae3822fd533b90ab11f7c2272859980d34b791b1454a09a90e9849a5c7a \
             -c 'test "$(command -v cmake)" = /home/user/.local/bin/cmake && cmake --version'
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/home/user/hostcwd" \
@@ -377,7 +421,7 @@ jobs:
             --volume "$GITHUB_WORKSPACE/.ci-cmake:/home/user/.local/bin" \
             --env PIP_CONSTRAINT=/home/user/hostcwd/mapas_sismicos_android_ci_v36/ci-pip-constraints.txt \
             --workdir /home/user/hostcwd/mapas_sismicos_android_ci_v36 \
-            ghcr.io/kivy/buildozer:latest android debug
+            ghcr.io/kivy/buildozer@sha256:92860ae3822fd533b90ab11f7c2272859980d34b791b1454a09a90e9849a5c7a android debug
       - name: Localizar APK y verificar atlas separado del arranque
         shell: bash
         run: |
